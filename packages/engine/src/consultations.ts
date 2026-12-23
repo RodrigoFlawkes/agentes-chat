@@ -32,7 +32,7 @@ import {
   unreachableWhy,
   viaAgent,
 } from "./audience";
-import { messagePrincipal, runAuthorityById, runChain, runPrincipal } from "./authority";
+import { authorityOfRun, messagePrincipal, runAuthorityById, runChain, runPrincipal } from "./authority";
 import { routineBriefOfRun } from "./background";
 import { BRAIN_PLAN_NAMES, isComputerBrain } from "./brains/types";
 import { type BrakeOutcome, brakeWakes, callableAgents, endsAsking, LATER_JOB, notCallableText } from "./brakes";
@@ -2563,17 +2563,32 @@ export async function consultationsIn(db: Executor, orgId: string, channelId: st
   const hidden = new Set<string>();
   if (uniqueTargetIds.length > 0) {
     const targetAgents = await db
-      .select({ id: agentRuns.id, agent: agents })
+      .select({
+        id: agentRuns.id,
+        orgId: agentRuns.orgId,
+        triggerMessageId: agentRuns.triggerMessageId,
+        background: agentRuns.background,
+        agent: agents,
+      })
       .from(agentRuns)
       .innerJoin(agents, eq(agents.id, agentRuns.agentId))
       .where(and(eq(agentRuns.orgId, orgId), inArray(agentRuns.id, uniqueTargetIds)));
     const restricted = targetAgents.filter((t) => t.agent.audienceMode !== "everyone");
     if (restricted.length > 0) {
+      const speakers = new Map<string, ReturnType<typeof speakerFor>>();
+      const speakerOf = (person: string) => {
+        let p = speakers.get(person);
+        if (!p) {
+          p = speakerFor(db, orgId, person);
+          speakers.set(person, p);
+        }
+        return p;
+      };
       await Promise.all(
-        restricted.map(async ({ id, agent }) => {
-          const authority = await runAuthorityById(db, orgId, id);
+        restricted.map(async ({ id, orgId: runOrgId, triggerMessageId, background, agent }) => {
+          const authority = await authorityOfRun(db, { id, orgId: runOrgId, triggerMessageId, background });
           const person = authority.kind === "person" ? authority.personId : routineCreatorOf(authority);
-          if (person && !canTalkTo(agent, person, await speakerFor(db, orgId, person))) hidden.add(id);
+          if (person && !canTalkTo(agent, person, await speakerOf(person))) hidden.add(id);
         }),
       );
     }
