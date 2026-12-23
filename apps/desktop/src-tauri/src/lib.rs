@@ -527,7 +527,7 @@ fn bring_forward(app: &AppHandle) {
 fn bring_forward(_app: &AppHandle) {}
 
 #[tauri::command]
-fn set_tray_state(app: AppHandle, state: String) -> Result<(), String> {
+async fn set_tray_state(app: AppHandle, state: String) -> Result<(), String> {
     tray::set_state(&app, &state)
 }
 

@@ -422,6 +422,7 @@ export { STOP_REASON_MAX, stoppedText, tellAgentStopped } from "./run-stopped";
 export * from "./run-timings";
 export * from "./run-tool-tokens";
 export * from "./run-tools";
+export * from "./run-transcript-prune";
 export * from "./runs";
 export * from "./sandbox";
 export * from "./sandbox-tools";

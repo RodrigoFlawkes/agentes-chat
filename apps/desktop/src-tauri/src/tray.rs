@@ -223,16 +223,22 @@ pub fn set_state(app: &AppHandle, state: &str) -> Result<(), String> {
     let attention = state == "attention";
     let changed = ATTENTION.swap(attention, std::sync::atomic::Ordering::Relaxed) != attention;
     if changed {
-        refresh(app);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            refresh(&handle);
+        });
     }
     #[cfg(target_os = "macos")]
     {
         if LAST_STATE.load(std::sync::atomic::Ordering::Relaxed) != index {
-            let tray = app.tray_by_id(TRAY_ID).ok_or("no tray icon")?;
-            let image = cached_icon(index)?;
-            tray.set_icon(Some(image)).map_err(|e| e.to_string())?;
-            tray.set_icon_as_template(true).map_err(|e| e.to_string())?;
-            LAST_STATE.store(index, std::sync::atomic::Ordering::Relaxed);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let (Some(tray), Ok(image)) = (handle.tray_by_id(TRAY_ID), cached_icon(index)) {
+                    let _ = tray.set_icon(Some(image));
+                    let _ = tray.set_icon_as_template(true);
+                    LAST_STATE.store(index, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
         }
     }
     // Windows and Linux keep the app's own icon (template images are a Mac's); the menu follows whether
@@ -242,7 +248,10 @@ pub fn set_state(app: &AppHandle, state: &str) -> Result<(), String> {
         let _ = index;
         let agents = agents_work_here(app);
         if BUILT_WITH_AGENTS.load(std::sync::atomic::Ordering::Relaxed) != u8::from(agents) {
-            refresh_menu(app, agents);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                refresh_menu(&handle, agents);
+            });
         }
     }
     Ok(())
