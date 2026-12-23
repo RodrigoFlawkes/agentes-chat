@@ -693,7 +693,7 @@ fn tell(app: &AppHandle, server: &str, org: &Org, count: u64, account: Option<&s
 /// them when they changed, and asking again from there would read the server open in the window at every change of
 /// another's.
 #[tauri::command]
-pub fn workspaces_get(app: AppHandle, webview: tauri::Webview) -> Result<Vec<ServerWorkspaces>, String> {
+pub async fn workspaces_get(app: AppHandle, webview: tauri::Webview) -> Result<Vec<ServerWorkspaces>, String> {
     // The cover names the workspace it can't reach (ADR 0265): what is kept, never a read of its own.
     if !matches!(webview.label(), "main-app" | "popover" | "main-cover") {
         return Err("only the app's own windows ask this".into());

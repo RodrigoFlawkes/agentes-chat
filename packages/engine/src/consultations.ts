@@ -32,7 +32,14 @@ import {
   unreachableWhy,
   viaAgent,
 } from "./audience";
-import { authorityOfRun, messagePrincipal, runAuthorityById, runChain, runPrincipal } from "./authority";
+import {
+  authorityOfRun,
+  messagePrincipal,
+  runAuthorityById,
+  runChain,
+  runPrincipal,
+  steeredByOf,
+} from "./authority";
 import { routineBriefOfRun } from "./background";
 import { BRAIN_PLAN_NAMES, isComputerBrain } from "./brains/types";
 import { type BrakeOutcome, brakeWakes, callableAgents, endsAsking, LATER_JOB, notCallableText } from "./brakes";
@@ -2568,6 +2575,7 @@ export async function consultationsIn(db: Executor, orgId: string, channelId: st
         orgId: agentRuns.orgId,
         triggerMessageId: agentRuns.triggerMessageId,
         background: agentRuns.background,
+        state: agentRuns.state,
         agent: agents,
       })
       .from(agentRuns)
@@ -2575,6 +2583,26 @@ export async function consultationsIn(db: Executor, orgId: string, channelId: st
       .where(and(eq(agentRuns.orgId, orgId), inArray(agentRuns.id, uniqueTargetIds)));
     const restricted = targetAgents.filter((t) => t.agent.audienceMode !== "everyone");
     if (restricted.length > 0) {
+      const triggerIds = [...new Set(restricted.map((t) => t.triggerMessageId))];
+      const triggerRows = await db
+        .select({
+          id: messages.id,
+          authorType: messages.authorType,
+          agentRunId: messages.agentRunId,
+          meta: messages.meta,
+        })
+        .from(messages)
+        .where(and(eq(messages.orgId, orgId), inArray(messages.id, triggerIds)));
+      const triggerOf = new Map(triggerRows.map((m) => [m.id, m]));
+      const askerAuthorities = new Map<string, ReturnType<typeof runAuthorityById>>();
+      const askerAuthorityOf = (runId: string) => {
+        let p = askerAuthorities.get(runId);
+        if (!p) {
+          p = runAuthorityById(db, orgId, runId);
+          askerAuthorities.set(runId, p);
+        }
+        return p;
+      };
       const speakers = new Map<string, ReturnType<typeof speakerFor>>();
       const speakerOf = (person: string) => {
         let p = speakers.get(person);
@@ -2585,8 +2613,22 @@ export async function consultationsIn(db: Executor, orgId: string, channelId: st
         return p;
       };
       await Promise.all(
-        restricted.map(async ({ id, orgId: runOrgId, triggerMessageId, background, agent }) => {
-          const authority = await authorityOfRun(db, { id, orgId: runOrgId, triggerMessageId, background });
+        restricted.map(async ({ id, orgId: runOrgId, triggerMessageId, background, state, agent }) => {
+          const trigger = triggerOf.get(triggerMessageId);
+          const meta = trigger?.meta as Record<string, unknown> | undefined;
+          // Most consultations in a conversation share a handful of asker runs: reuse each asker's resolved authority
+          // when the target wasn't steered or triggered by a routine/notice/return.
+          const authority =
+            !background &&
+            state !== null &&
+            !steeredByOf(state) &&
+            trigger?.authorType === "agent" &&
+            trigger.agentRunId &&
+            !meta?.returnsTo &&
+            !meta?.notice &&
+            !meta?.routine
+              ? await askerAuthorityOf(trigger.agentRunId)
+              : await authorityOfRun(db, { id, orgId: runOrgId, triggerMessageId, background });
           const person = authority.kind === "person" ? authority.personId : routineCreatorOf(authority);
           if (person && !canTalkTo(agent, person, await speakerOf(person))) hidden.add(id);
         }),
