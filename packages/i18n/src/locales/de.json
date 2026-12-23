@@ -4739,7 +4739,8 @@
       "schedule": "den Zeitplan",
       "active": "den Zustand",
       "access": "was sie selbstständig darf",
-      "report": "wann sie postet"
+      "report": "wann sie postet",
+      "model": "das Modell"
     },
     "someFields": "einige Felder",
     "someone": "jemand",
@@ -9936,7 +9937,12 @@
         "always": "Auch wenn es nichts Neues gibt",
         "when_new": "Still, wenn es nichts Neues gibt"
       },
-      "ownActions": "Macht selbst"
+      "ownActions": "Macht selbst",
+      "model": "Modell"
+    },
+    "model": {
+      "agents": "Dasselbe wie {{name}}",
+      "hint": "Nur die Ausführungen dieser Routine nutzen es. Ein leichteres Modell verbraucht weniger und reicht für einfache Prüfungen."
     },
     "ownActions": {
       "hint": "Jeder Lauf erledigt das in deinen verbundenen Apps, ohne zu fragen, und andere normale Änderungen auch. Andere Sendungen, Löschungen, Zahlungen und Einladungen fragen zuerst eine Person. Fragt der Agent immer, fragt alles. Fragt er nie, fragt nichts.",
@@ -26969,6 +26975,7 @@
     "invitePeople": "Personen",
     "inviteAgents": "Agenten",
     "inviteJoins": "Noch nicht in diesem Kanal",
+    "inviteIn": "Schon im Anruf",
     "ringing": "Klingelt",
     "inProgress": "Anruf läuft",
     "nobody": "Niemand ist im Anruf",
@@ -27043,7 +27050,8 @@
     "raiseHand": "Hand heben",
     "control": {
       "shared": "Du hast die Steuerung. Alle im Anruf sehen diesen Bildschirm.",
-      "alone": "Du hast die Steuerung. Nur du siehst diesen Bildschirm."
+      "alone": "Du hast die Steuerung. Nur du siehst diesen Bildschirm.",
+      "takenOver": "{{person}} steuert jetzt den Computer von {{agent}}"
     },
     "popOut": "In eigenem Fenster",
     "backToApp": "Zurück zur App",
@@ -27065,6 +27073,7 @@
       "unpinName": "{{name}} lösen",
       "muteForAll": "Für alle stummschalten",
       "mutedForYou": "Für dich stummgeschaltet",
+      "stopScreen": "Bildschirm von {{name}} nicht mehr teilen",
       "poorLink": "Schwache Verbindung",
       "weakLink": "Die Verbindung von {{name}} ist schwach",
       "cameraStuck": "Andere sehen deine Kamera nicht",
@@ -27137,6 +27146,7 @@
       "input": "Ich brauche etwas von dir im Chat, bevor ich weitermache.",
       "failed": "Das konnte ich nicht fertigstellen. Frag mich gleich noch einmal.",
       "noAi": "Ich habe gerade keine KI, mit der ich arbeiten kann, deshalb geht das noch nicht. Der Chat zeigt, was fehlt.",
+      "inTurn": "Ich mache erst noch etwas anderes fertig. Das hier kommt direkt danach.",
       "wait": {
         "plan": "Mein Abo hat sein Limit erreicht. Ich mache das, sobald es sich zurücksetzt.",
         "planAt": "Mein Abo hat sein Limit erreicht. Ich mache das {{when}}, wenn es sich zurücksetzt.",

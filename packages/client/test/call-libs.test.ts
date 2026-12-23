@@ -34,7 +34,14 @@ import {
   callIdleStart,
 } from "../src/lib/call-idle";
 import { callInvitees } from "../src/lib/call-invite";
-import { CAPTIONS_KEPT, createCallStore, peopleIn, receiveCaption, withCaption } from "../src/lib/call-store";
+import {
+  CAPTIONS_KEPT,
+  captionsFollow,
+  createCallStore,
+  peopleIn,
+  receiveCaption,
+  withCaption,
+} from "../src/lib/call-store";
 
 describe("call idle", () => {
   const alone = callIdlePeople(callIdleStart(0), 1, 0);
@@ -477,10 +484,51 @@ describe("call invite", () => {
     expect(out.agents.map((a) => a.id)).toEqual(["zed", "max"]);
   });
 
+  test("who is in the call or on their way comes back as here, with why; I never do", () => {
+    const { here } = callInvitees({
+      me: "me",
+      people: [{ userId: "me" }, { userId: "ana" }, { userId: "bo" }],
+      agents: [{ id: "ora" }, { id: "max" }, { id: "zed" }],
+      members: null,
+      mayAdd: true,
+      participants: [
+        { kind: "person", id: "me", state: "in" },
+        { kind: "person", id: "ana", state: "left" },
+        { kind: "person", id: "bo", state: "ringing" },
+        { kind: "agent", id: "ora", state: "joining" },
+        { kind: "agent", id: "max", state: "joining" },
+      ],
+      present: new Set(["ora"]),
+    });
+    expect(here.people).toEqual([{ userId: "bo", busy: "ringing" }]);
+    expect(here.agents).toEqual([
+      { id: "ora", busy: "in" },
+      { id: "max", busy: "joining" },
+    ]);
+  });
+
   test("a channel's ring says so; a DM's, or one from a server from before, has no kind or says dm", () => {
     const base = { type: "call.ringing", callId: "c1", channelId: "ch1", from: { kind: "person", id: "ana" } };
     expect(callRingingOf({ ...base, kind: "channel" } as { type: string })?.kind).toBe("channel");
     expect(callRingingOf(base)?.kind).toBeUndefined();
     expect(callRingingOf({ ...base, kind: "elsewhere" } as { type: string })?.kind).toBeUndefined();
+  });
+});
+
+describe("the captions' box follows the newest line", () => {
+  const box = (scrollTop: number, scrollHeight = 400) => ({ scrollTop, scrollHeight, clientHeight: 128 });
+  const atEnd = { follows: true, top: 272 };
+
+  test("a nudge up doesn't stop it; scrolling up past a line does, and coming back near the end follows again", () => {
+    expect(captionsFollow(atEnd, box(262)).follows).toBe(true);
+    expect(captionsFollow(atEnd, box(252)).follows).toBe(true);
+    const up = captionsFollow(atEnd, box(212));
+    expect(up.follows).toBe(false);
+    expect(captionsFollow(up, box(230)).follows).toBe(false);
+    expect(captionsFollow(up, box(250)).follows).toBe(true);
+  });
+
+  test("a line that grows while the box is on its way down doesn't stop it halfway", () => {
+    expect(captionsFollow(atEnd, box(290, 460)).follows).toBe(true);
   });
 });

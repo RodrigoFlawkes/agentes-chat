@@ -463,6 +463,7 @@ export const SELF_TESTED = [
   "optheight",
   "tilefill",
   "tilerow",
+  "callstill",
   "scrollthumb",
 ];
 

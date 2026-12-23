@@ -3110,7 +3110,8 @@
       "aiFlow.agents",
       "aiFlow.tabs.accounts",
       "aiFlow.tabs.agents",
-      "devices.browser.agentCount"
+      "devices.browser.agentCount",
+      "routines.panel.model"
     ],
     "ja": [
       "artifacts.versionShort",
@@ -4049,7 +4050,8 @@
       "agentPackage.edit",
       "widgets.look.voices.sans",
       "widgets.look.voices.display",
-      "widgets.look.voices.mono"
+      "widgets.look.voices.mono",
+      "routines.panel.model"
     ],
     "tr": [
       "artifacts.versionShort",
@@ -4287,7 +4289,8 @@
       "settings.sounds.volumeNormal",
       "widgets.look.voices.sans",
       "widgets.look.voices.display",
-      "widgets.look.voices.mono"
+      "widgets.look.voices.mono",
+      "routines.panel.model"
     ],
     "pl": [
       "call.page.agent",
@@ -4655,7 +4658,8 @@
       "widgets.look.voices.display",
       "widgets.look.voices.mono",
       "aiFlow.agents",
-      "devices.browser.agentCount"
+      "devices.browser.agentCount",
+      "routines.panel.model"
     ],
     "ru": [
       "artifacts.versionShort",

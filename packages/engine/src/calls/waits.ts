@@ -8,6 +8,7 @@ import { enqueue } from "../outbox";
 import { runState } from "../run-state";
 import { type AgentRun, type LongWait, longWaitOf } from "../runs";
 import { renewalWhen } from "../usage-pause";
+import { callAskBehind } from "./asked";
 import { CALL_WAIT_JOB } from "./calls";
 import { callScreenOffJob } from "./tools";
 
@@ -60,14 +61,14 @@ export async function callWorkWaits(db: Database, runId: string, now = new Date(
     )
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
-  const ask = callAskOf(newest?.meta);
-  if (!newest || !ask) return false;
+  const ask = callAskOf(newest?.meta) ?? (await callAskBehind(db, run));
+  if (!ask) return false;
   const at = { orgId: run.orgId, callId: ask.callId, agentId: run.agentId, runId };
   await enqueue(db, {
     orgId: run.orgId,
     kind: CALL_WAIT_JOB,
     payload: { callId: ask.callId, agentId: run.agentId, runId, ...(ask.personId ? { personId: ask.personId } : {}) },
-    dedupeKey: `${CALL_WAIT_JOB}:${newest.id}:${wait.on}`,
+    dedupeKey: `${CALL_WAIT_JOB}:${newest?.id ?? run.triggerMessageId}:${wait.on}`,
     maxAttempts: 3,
   });
   await enqueue(db, callScreenOffJob({ ...at, wait: run.waitId ?? "wait" }, now));

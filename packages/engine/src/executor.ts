@@ -146,6 +146,7 @@ import { BROWSER_SCOPE, PERSONAL_BROWSER } from "./browser/types";
 import { tellBudgetPause } from "./budget-pause";
 import { resolveEarlierBudgetPaused } from "./budget-paused-rows";
 import { typingLogFor, waitWhileTyping } from "./burst";
+import { callAskBehind, otherWork } from "./calls/asked";
 import { type CallsEngine, callAnswer, relayRoomEvents, spokenRunEnded } from "./calls/bridge";
 import { callPauseChanged } from "./calls/now";
 import { callOfRun } from "./calls/tools";
@@ -415,7 +416,7 @@ import {
   thinkingAgent,
   withPersonalBrain,
 } from "./right-hand";
-import { seatState } from "./right-hand-seats";
+import { seatPlace } from "./right-hand-seats";
 import { createPlanJudge, PLAN_CHECK_BUDGET_MS, withPlanCheck } from "./router-plan";
 import { routineBriefOf } from "./routine-brief";
 import { missStaleRoutineRun, routineRunWaitingForComputer, routineRunWaitingForPlan } from "./routine-firing";
@@ -426,6 +427,7 @@ import {
   recordRoutineReportMessage,
   routineFailureEnd,
 } from "./routine-ledger";
+import { routineThinker } from "./routine-model";
 import { scriptAsk, scriptUnanswered, type UnansweredCause } from "./routine-scripts/context";
 import { runRoutineScript, type ScriptFiring } from "./routine-scripts/run";
 import { PROPOSE_SCRIPT_TOOL, scriptOffer } from "./routine-scripts/tool";
@@ -1269,6 +1271,8 @@ const RECOVERY_FAILURES: ReadonlySet<string> = new Set(["runner_error", "runner_
  * until it runs: long work (ADR 0121) wakes through agent turns, and a dropped turn could end it halfway.
  */
 export const COMPUTER_BUSY_RETRY_MS = 15_000;
+/** How often parked work asked out loud, ready to go on, looks whether the agent's other work for that call is over. */
+const CALL_TURN_RETRY_MS = 3_000;
 /**
  * The same for a run a person waits on (`roomPeople`): its turn may fit the runner's person floor or its open CLI's
  * any moment, and a newer runner's `room.freed` usually comes first anyway.
@@ -1778,7 +1782,24 @@ async function executeRunInner(
       if (stored?.pending?.calls.some((c) => c.inTurn) && (await runJobElsewhere(db, run.id, options.jobId))) return;
       // Its approved actions go in the order they were asked on their card: behind another run's request still
       // waiting or not done yet, it keeps waiting, and that request settling wakes it (`approval-order.ts`).
-      if (await heldBehind(db, run.id)) {
+      const held = await heldBehind(db, run.id);
+      // Work asked out loud goes on once the agent's other run for that call is over, whoever asked it: two at once
+      // would drive its one browser together (`startOrJoinRun`).
+      const ask = held ? null : await callAskBehind(db, run);
+      const behind = ask && (await otherWork(db, { ...run, runId: run.id }, ask.callId));
+      if (behind) {
+        const at = Date.now() + CALL_TURN_RETRY_MS;
+        await enqueue(db, {
+          orgId: run.orgId,
+          kind: "agent_run.execute",
+          payload: { runId, ...(options.wait ? { wait: options.wait } : {}) },
+          // Per time slot: looks queued by an answer and by this merge.
+          dedupeKey: `agent_run.execute:${runId}:call-turn:${Math.floor(at / CALL_TURN_RETRY_MS)}`,
+          runAt: new Date(at),
+          maxAttempts: 4,
+        });
+      }
+      if (held || behind) {
         // Its own request is answered: a call no longer hears that it waits for one.
         if (deps.calls) await callPauseChanged(deps.calls, run).catch(() => {});
         return;
@@ -1858,7 +1879,7 @@ async function executeRunInner(
   // So is work asked out loud in a call, from its first event: a device that missed the delivery's mark still hears it.
   let bg: { background?: true } =
     run.background || run.workId || callAskOf(claimedTrigger?.meta) ? { background: true as const } : {};
-  /** Its answer for the call to say (`callAnswer`), handed over by `finished`. */
+  /** For the call to say, handed over by `finished`: its answer (`callAnswer`), or what it wrote as it stopped on a person. */
   let unsaid: string | null = null;
   if (!askingForRoom) {
     await publishChannelEvent(deps.pubsub, { type: "agent.thinking", ...where, ...bg });
@@ -1874,8 +1895,7 @@ async function executeRunInner(
   // back, its plan reset) passes here: the agent's status stops saying it waits now, not at the apps' next refetch,
   // and the conversations that asked a consulted one (ADR 0034) stop showing it held.
   if (backFromWait) await announceAgentStatus(deps.pubsub, run.orgId, run.agentId).catch(() => {});
-  if (backFromWait && deps.calls && callAskOf(claimedTrigger?.meta))
-    void callPauseChanged(deps.calls, run).catch(() => {});
+  if (backFromWait && deps.calls) void callPauseChanged(deps.calls, run).catch(() => {});
   // At work now (its start, or back from a wait): the phone of the person behind it shows it (ADR 0210).
   if (fresh || backFromWait) await queueLiveActivityRun(db, run).catch(() => {});
   if (waitedOn && USAGE_WAIT_CODES.has(waitedOn)) await usageWaitNoteEnded(deps, run, true).catch(() => {});
@@ -1919,15 +1939,19 @@ async function executeRunInner(
   let shownBackAtWork = false;
   let showing = Promise.resolve();
   const showInCall = (activity: "working" | "listening") => {
-    const ask = callAskOf(claimedTrigger?.meta);
-    if (!deps.calls || !ask || run.background) return;
-    shownBackAtWork = activity === "working";
+    if (!deps.calls || run.background) return;
     const { calls } = deps;
+    shownBackAtWork = activity === "working";
     // One after the other: parked again at once, "listening" must arrive last.
     showing = showing
-      .then(() => relayRoomEvents(calls, ask.callId, [{ from: `a:${run.agentId}`, kind: "activity", activity }]))
+      .then(async () => {
+        const ask = await callAskBehind(db, run, claimedTrigger?.meta);
+        if (ask) await relayRoomEvents(calls, ask.callId, [{ from: `a:${run.agentId}`, kind: "activity", activity }]);
+      })
       .catch(() => {});
   };
+  /** What it wrote as it stops on a person, for the call. Never said out loud: a confidential message (ADR 0190). */
+  const lastWords = (m: Pick<Message, "body" | "meta"> | null) => (m && !isConfidential(m.meta) ? m.body : null);
   /** `outage`: parked on a provider outage (`parkOutage`), the apps say the provider is down, not that it asks. */
   const finished = async (
     status: "done" | "failed" | "waiting_approval" | "waiting_input" | "canceled",
@@ -2421,7 +2445,10 @@ async function executeRunInner(
   /** Whose AI the right hand's run thinks with (ADR 0137 §11); null for any other agent. */
   const thinksFor = stored ? await rightHandPerson(db, stored, run) : null;
   // The right hand thinks with the AI of the person whose DM this is, when they chose their own (ADR 0137 §11).
-  const agent = stored && isRightHand(stored) ? (await withPersonalBrain(db, stored, thinksFor)).agent : stored;
+  const thinks = stored && isRightHand(stored) ? (await withPersonalBrain(db, stored, thinksFor)).agent : stored;
+  // A routine's run thinks with the model picked for the routine, when one was (ADR 0331).
+  const routineModel = run.background ? (routineBriefOf(claimedTrigger?.meta)?.model ?? null) : null;
+  const agent = thinks && routineModel ? await routineThinker(db, thinks, routineModel) : thinks;
   // Whom the right hand's run is for and whose AI it took (`thoughtWithOf`): another agent's conversation says so.
   if (agent && isRightHand(agent) && needsContext)
     later(() =>
@@ -2824,7 +2851,7 @@ async function executeRunInner(
   const firstDelivery = triggerNotice === "first_delivery";
   // Work asked out loud in a call: the call shows it at work (its tile) and hears its answer, so it holds no working
   // row in the conversation, and the chat gets only what can't be said (`callAnswer`).
-  const callAsk = callAskOf(triggerMessage?.meta);
+  const callAsk = await callAskBehind(db, run, triggerMessage?.meta ?? null);
   if (
     !ctx.confidential &&
     isConfidential(triggerMessage?.meta) &&
@@ -3307,50 +3334,53 @@ async function executeRunInner(
         )
       : undefined;
     const queryEmbedding = embedQuery ? () => embedQuery.then((embed) => embed()) : undefined;
-    const [pending, skillList, repositories, browsers, workApplies, choicesApply, sayNowHere, voiceNow] =
-      await Promise.all([
-        deps.tools
-          ? pendingConnectors(db, run.orgId, new Set(granted.map((t) => t.name)), {
-              agentId: run.agentId,
-              heldBack,
-              unlisted,
-            }).catch(() => [])
-          : ([] as { label: string; reason: string }[]),
-        // Skills: only names and descriptions here; the body loads with `load_skill` (progressive disclosure).
-        tools.some((t) => t.name === "load_skill") ? enabledSkills(db, run.orgId, agent.id, run.id) : [],
-        // Limited to some GitHub repositories: which ones, and where to start.
-        granted.some((t) => t.scope.startsWith("github:"))
-          ? agentRepositoryList(db, run.orgId, agent.id)
-              .catch(() => [])
-              .then(repositoriesPrompt)
+    // Only the prompt's text needs these: the context, memory, the wiki and the rules are read beside them.
+    const facts = Promise.all([
+      deps.tools
+        ? pendingConnectors(db, run.orgId, new Set(granted.map((t) => t.name)), {
+            agentId: run.agentId,
+            heldBack,
+            unlisted,
+          }).catch(() => [])
+        : ([] as { label: string; reason: string }[]),
+      // Skills: only names and descriptions here; the body loads with `load_skill` (progressive disclosure).
+      tools.some((t) => t.name === "load_skill") ? enabledSkills(db, run.orgId, agent.id, run.id) : [],
+      // Limited to some GitHub repositories: which ones, and where to start.
+      granted.some((t) => t.scope.startsWith("github:"))
+        ? agentRepositoryList(db, run.orgId, agent.id)
+            .catch(() => [])
+            .then(repositoriesPrompt)
+        : "",
+      // Its shared browser profiles (ADR 0110), by name. Granted, not listed: on demand (ADR 0043) the tool is one
+      // `use_tool` away, and `promptKey` must not follow tool groups. Then the country sites place its browser in.
+      Promise.all([
+        granted.some((t) => t.name === "browser_profile")
+          ? agentBrowserProfiles(db, run.orgId, agent.id).then((p) => browsersPrompt(p, agent.browserProfileId))
           : "",
-        // Its shared browser profiles (ADR 0110), by name. Granted, not listed: on demand (ADR 0043) the tool is one
-        // `use_tool` away, and `promptKey` must not follow tool groups. Then the country sites place its browser in.
-        Promise.all([
-          granted.some((t) => t.name === "browser_profile")
-            ? agentBrowserProfiles(db, run.orgId, agent.id).then((p) => browsersPrompt(p, agent.browserProfileId))
-            : "",
-          granted.some((t) => t.name === "browser_open")
-            ? browserPlacePrompt(db, agent.browserMachineId ?? agent.machineId).catch(() => "")
-            : "",
-          // A person's own message in their DM with it, and none of their browsers is its to use.
-          granted.some((t) => t.name === "browser_open") &&
-          !granted.some((t) => t.name === PERSONAL_BROWSER) &&
-          triggerMessage?.authorType === "person" &&
-          channelRow?.kind === "dm" &&
-          channelRow.dmKey === personAgentDmKey(triggerMessage.authorUserId ?? "", agent.id)
-            ? PERSONAL_BROWSER_HINT
-            : "",
-        ]).then((parts) => parts.filter(Boolean).join(" ")),
-        // Listed in every run of the agent (`EVERY_TOOL`): the prompt speaks of them only where they apply.
-        every ? workMayStart(ctx, run) : true,
-        every ? someoneAnswers(ctx, authority()) : true,
-        // Listed in every run with an id: the line before slow work is spoken of only where people read it as it goes.
-        tools.some((t) => t.name === SAY_NOW_TOOL)
-          ? sayNowApplies(db, run, sealedAtClaim, triggerMessage?.meta ?? null).catch(() => false)
-          : false,
-        deps.voiceStatus ? deps.voiceStatus(run.orgId).catch(() => null) : null,
-      ]);
+        granted.some((t) => t.name === "browser_open")
+          ? browserPlacePrompt(db, agent.browserMachineId ?? agent.machineId).catch(() => "")
+          : "",
+        // A person's own message in their DM with it, and none of their browsers is its to use.
+        granted.some((t) => t.name === "browser_open") &&
+        !granted.some((t) => t.name === PERSONAL_BROWSER) &&
+        triggerMessage?.authorType === "person" &&
+        channelRow?.kind === "dm" &&
+        channelRow.dmKey === personAgentDmKey(triggerMessage.authorUserId ?? "", agent.id)
+          ? PERSONAL_BROWSER_HINT
+          : "",
+      ]).then((parts) => parts.filter(Boolean).join(" ")),
+      // Listed in every run of the agent (`EVERY_TOOL`): the prompt speaks of them only where they apply.
+      every ? workMayStart(ctx, run) : true,
+      every ? someoneAnswers(ctx, authority()) : true,
+      // Listed in every run with an id: the line before slow work is spoken of only where people read it as it goes.
+      tools.some((t) => t.name === SAY_NOW_TOOL)
+        ? sayNowApplies(db, run, sealedAtClaim, triggerMessage?.meta ?? null).catch(() => false)
+        : false,
+      deps.voiceStatus ? deps.voiceStatus(run.orgId).catch(() => null) : null,
+    ]);
+    facts.catch(() => {});
+    const seat = isRightHand(agent) ? seatPlace(db, run) : undefined;
+    seat?.catch(() => {});
     // What its servers connected by address say on using their tools: granted, like the repositories above.
     const serverNotes = serverInstructionsPrompt(granted);
     const [context, memory, wikiPages, rules] = await Promise.all([
@@ -3360,8 +3390,6 @@ async function executeRunInner(
         askUser: tools.some((t) => t.name === ASK_USER_TOOL),
         react: tools.some((t) => t.name === REACT_TOOL),
         followUp: tools.some((t) => t.name === FOLLOW_UP_TOOL),
-        work: workApplies && tools.some((t) => t.name === WORK_IN_BACKGROUND_TOOL),
-        sayNow: sayNowHere,
         blocks: tools.some((t) => t.name === SHOW_BLOCK_TOOL),
         // Granted is enough: on demand their group is one `use_tool` away (ADR 0196 §6). `image_search` is every
         // agent's (no scope), so it says nothing about the Drive's.
@@ -3374,20 +3402,20 @@ async function executeRunInner(
             }
           : {}),
         ...(deps.blockSpec ? { blockSpec: deps.blockSpec } : {}),
-        choices: choicesApply && tools.some((t) => t.name === ASK_CHOICES_TOOL),
-        // "What you can do" names the loaded groups: it waits for the judge.
-        capabilities: Promise.resolve(judging).then(async () =>
-          [
+        late: facts.then(
+          async ([pending, skills, repositories, browsers, workApplies, choicesApply, sayNow, voice]) => {
+            const work = workApplies && tools.some((t) => t.name === WORK_IN_BACKGROUND_TOOL);
+            const choices = choicesApply && tools.some((t) => t.name === ASK_CHOICES_TOOL);
+            // "What you can do" names the loaded groups: it waits for the judge.
+            await judging;
             // The right hand has a computer only as a seat on the workspace's own (ADR 0175).
-            describeCapabilities(tools, pending, isRightHand(agent) && (await seatState(db, run)) === "none"),
-            browsers,
-            repositories,
-            serverNotes,
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
+            const noSeat = (await seat)?.state === "none";
+            const can = describeCapabilities(tools, pending, noSeat);
+            const capabilities = [can, browsers, repositories, serverNotes].filter(Boolean).join("\n\n");
+            return { capabilities, skills, work, choices, sayNow, voice };
+          },
         ),
-        skills: skillList,
+        seat,
         // Granted: `find_agent` is on demand (token-trim B3), and "# Your team" stays.
         team: granted.some((t) => t.name === FIND_AGENT_TOOL),
         expand: tools.some((t) => t.name === EXPAND_TOOL),
@@ -3399,7 +3427,6 @@ async function executeRunInner(
         machines: deps.machines,
         ai: { gateway: deps.gateway, machines: deps.machines },
         workspaceComputer: deps.workspaceComputer,
-        voice: voiceNow,
         unseal: brainOf(agent.brain) === "model",
       }),
       contextDeps && !appRun
@@ -3452,6 +3479,7 @@ async function executeRunInner(
         : Promise.resolve({ text: "", pageIds: [] as string[], held: false }),
       rulesForRun(db, run, agent).catch(() => ({ text: "", itemIds: [] as string[] })),
     ]);
+    const [, , repositories, browsers] = await facts;
     prof.part("build");
     contextBuilt();
     if (judging) {
@@ -4279,6 +4307,7 @@ async function executeRunInner(
     promptKey: transcript.promptKey,
     ...(transcript.promptParts ? { promptParts: transcript.promptParts } : {}),
     codeSession: ctx.codeSession ?? null,
+    routineModel,
   });
   if (brainPlan.kind !== "model" && brainPlan.session?.notPickedUp)
     transcript.notPickedUp = brainPlan.session.notPickedUp;
@@ -4882,6 +4911,7 @@ async function executeRunInner(
     }
     await publishPauseCards(deps, run, pause);
     await publishChannelEvent(deps.pubsub, event("waiting_input"));
+    unsaid = lastWords(leadPosted);
     await finished("waiting_input");
   };
 
@@ -5849,6 +5879,7 @@ async function executeRunInner(
       const [view] = await withWikiLinks(db, run.orgId, [messageView(message)]);
       if (view) await publishMessageCreated(deps.pubsub, view);
     }
+    unsaid = lastWords(message);
     await finished(status);
     // Decided while the turn still ran (the decision's job left the run to this turn): it goes on now.
     if (t.pending && !(await pauseOpen(db, run.id, t))) {
@@ -8049,6 +8080,7 @@ async function executeRunInner(
         const waitingFor =
           asks.length > 0 || secretAsks.length > 0 || waits.length > 0 ? "waiting_input" : "waiting_approval";
         await publishChannelEvent(deps.pubsub, event(waitingFor));
+        unsaid = lastWords(posted.lead);
         await finished(waitingFor);
         return;
       }

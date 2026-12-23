@@ -6,6 +6,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -82,6 +83,8 @@ export const callParticipants = pgTable(
     state: text().$type<"ringing" | "joining" | "in" | "left" | "declined" | "missed">().notNull(),
     /** Agents only: `capped` once the workspace's voice time for the month is used up (it still listens). */
     voice: text().$type<"on" | "capped">(),
+    /** Agents only: why its AI can't answer in the call now (`CallAgentAi` in the engine's `calls/types.ts`); null: it can. */
+    ai: jsonb().$type<{ code: string; reason?: string; resetsAt?: string; people?: string[] }>(),
     /**
      * What their device last said while they are in the call (null: not said yet, or they left), so the sidebar shows
      * it to people outside the call too: the room itself tells only the people in it.

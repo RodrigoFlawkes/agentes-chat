@@ -235,6 +235,10 @@ export function createFakeCalls(
       record("calls.quietAgent", callId, agentId, quiet);
       return find(callId);
     },
+    stopAgentScreen: async (_orgId, callId, agentId) => {
+      record("calls.stopAgentScreen", callId, agentId);
+      return find(callId);
+    },
     removePerson: async (_orgId, callId, userId) => {
       record("calls.removePerson", callId, userId);
       const call = find(callId);

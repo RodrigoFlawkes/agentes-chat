@@ -356,8 +356,10 @@ describe("the recording view", () => {
           ? { ...m, cameraOn: false, screenOn: false }
           : m,
     );
+    let says: Parameters<ConnectCallMedia>[1]["on"]["caption"] = () => {};
     const connect: ConnectCallMedia = async (_join, options) => {
       queueMicrotask(() => options.on.members(sharing));
+      says = options.on.caption;
       return {
         setMic: async () => {},
         setCamera: async () => {},
@@ -426,7 +428,9 @@ describe("the recording view", () => {
     await act(() => new Promise((r) => setTimeout(r, 100)));
     const view = document.querySelector("[data-recording-view]");
     expect(document.querySelectorAll("[data-call-identity]")).toHaveLength(5);
-    expect(view?.querySelector(".call-tile-slot[data-main]")?.textContent).toContain("Opening the screen");
+    // Its picture isn't up yet: no main place, and the call's name over the tiles.
+    expect(view?.querySelector(".call-tile-slot[data-main]")).toBeNull();
+    expect(view?.querySelector("[data-beside]")).toBeNull();
     expect(view?.querySelector(".call-agent-screen")).not.toBeNull();
     expect(asked).toContain(`/api/recorder/v1/desktop/${agents[2]?.id}`);
     expect(asked.every((url) => url.startsWith("/api/recorder/v1/"))).toBe(true);
@@ -440,6 +444,21 @@ describe("the recording view", () => {
       p.id === agent?.id ? { ...p, controlledBy: person?.id } : p,
     );
     await act(async () => FakeRfb.connect());
+    // Up, it has the film's height: the name, the people and the captions stand beside it.
+    expect(view?.querySelector(".call-tile-slot[data-main]")?.getAttribute("data-call-identity")).toBe(
+      `a:${agents[2]?.id}`,
+    );
+    expect(view?.querySelector(".call-stage")?.getAttribute("data-beside")).toBe("");
+    expect(view?.querySelector(".call-stage[data-beside] + .rec-view__head")?.textContent).toContain("standup");
+    // The newest caption first in the page, for its box to fill from the foot and drop whole ones past its top.
+    await act(async () => {
+      for (const n of [1, 2, 3]) says({ id: `c${n}`, speaker: "u:u-ana", text: `Line ${n}`, final: true, lang: "en" });
+    });
+    expect([...(view?.querySelectorAll(".call-captions__words") ?? [])].map((l) => l.textContent)).toEqual([
+      "Ana Example Line 3",
+      "Ana Example Line 2",
+      "Ana Example Line 1",
+    ]);
     await act(async () => happens({ type: "call.updated", call: { ...session.call, participants } } as never));
     await settle(4);
     await act(async () =>
@@ -455,7 +474,7 @@ describe("the recording view", () => {
         act: "click",
       } as never),
     );
-    expect(view?.querySelector(".call-tile-slot[data-main] [data-control]")?.textContent).toBe(
+    expect(view?.querySelector(".call-tile-slot[data-main] .ac-call-tile__control")?.textContent).toBe(
       `${person?.name} is in control`,
     );
     expect(view?.querySelector(".lf-cur__tag")?.textContent).toBe(person?.name);

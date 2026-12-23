@@ -4892,7 +4892,8 @@
       "schedule": "el horario",
       "active": "el estado",
       "access": "lo que puede hacer por su cuenta",
-      "report": "cuándo publica"
+      "report": "cuándo publica",
+      "model": "el modelo"
     },
     "someFields": "algunos campos",
     "someone": "alguien",
@@ -10225,7 +10226,12 @@
         "always": "Aunque no haya nada nuevo",
         "when_new": "En silencio si no hay nada nuevo"
       },
-      "ownActions": "Hace por su cuenta"
+      "ownActions": "Hace por su cuenta",
+      "model": "Modelo"
+    },
+    "model": {
+      "agents": "El mismo que {{name}}",
+      "hint": "Solo lo usan las ejecuciones de esta rutina. Un modelo más ligero gasta menos y sirve para comprobaciones simples."
     },
     "ownActions": {
       "hint": "Cada ejecución hace esto en tus apps conectadas sin preguntar, y también otros cambios comunes. Otros envíos, borrados, pagos e invitaciones piden aprobación antes. Si el agente siempre pregunta, todo pide aprobación. Si nunca pregunta, nada la pide.",
@@ -27660,6 +27666,7 @@
     "invitePeople": "Personas",
     "inviteAgents": "Agentes",
     "inviteJoins": "Aún no está en este canal",
+    "inviteIn": "Ya está en la llamada",
     "ringing": "Sonando",
     "inProgress": "Llamada en curso",
     "nobody": "No hay nadie en la llamada",
@@ -27736,7 +27743,8 @@
     "raiseHand": "Levantar la mano",
     "control": {
       "shared": "Tienes el control. Todos en la llamada ven esta pantalla.",
-      "alone": "Tienes el control. Solo tú ves esta pantalla."
+      "alone": "Tienes el control. Solo tú ves esta pantalla.",
+      "takenOver": "{{person}} controla ahora el computador de {{agent}}"
     },
     "popOut": "Abrir en ventana",
     "backToApp": "Volver a la app",
@@ -27758,6 +27766,7 @@
       "unpinName": "Dejar de fijar a {{name}}",
       "muteForAll": "Silenciar para todos",
       "mutedForYou": "Silenciado para ti",
+      "stopScreen": "Dejar de compartir la pantalla de {{name}}",
       "poorLink": "Conexión inestable",
       "weakLink": "La conexión de {{name}} es inestable",
       "cameraStuck": "Los demás no ven tu cámara",
@@ -27830,6 +27839,7 @@
       "input": "Necesito algo de ti en el chat antes de seguir.",
       "failed": "No pude terminar eso. Pídemelo de nuevo en un momento.",
       "noAi": "Ahora mismo no tengo una IA con la que trabajar, así que todavía no puedo hacerlo. El chat muestra qué falta.",
+      "inTurn": "Primero termino otra cosa. Hago esto justo después.",
       "wait": {
         "plan": "Mi plan llegó a su límite. Lo haré en cuanto se renueve.",
         "planAt": "Mi plan llegó a su límite. Lo haré {{when}}, cuando se renueve.",

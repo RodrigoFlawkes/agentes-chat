@@ -27,6 +27,7 @@ import {
   removePerson,
   startOrJoinCall,
   startRecording,
+  stopAgentScreen,
   stopRecording,
 } from "@agenteschat/engine";
 import { createRoute, z } from "@hono/zod-openapi";
@@ -394,6 +395,26 @@ export function callRoutes(deps: AppDeps) {
       if (!(await allowed("agents", user.id, ACTIONS))) return slow(c);
       const { quiet } = c.req.valid("json");
       return c.json(await quietAgent(engine(), user.id, orgId, callId, agentId, quiet), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/organizations/{orgId}/calls/{callId}/agents/{agentId}/screen",
+      tags,
+      security,
+      summary: "Stop showing an agent's screen in the call",
+      description:
+        "Anyone in the call may, for everyone; it stays off until someone asks to see it again. Never asks its computer. 409 `call.ended`, `call.agent_not_in_call`, 403 `call.not_in`.",
+      request: { params: CallAgentParams },
+      responses: { 200: json(CallView), ...errors, ...tooMany },
+    }),
+    async (c) => {
+      const { orgId, callId, agentId } = c.req.valid("param");
+      const user = c.get("user");
+      if (!(await allowed("agents", user.id, ACTIONS))) return slow(c);
+      return c.json(await stopAgentScreen(engine(), user.id, orgId, callId, agentId), 200);
     },
   );
 

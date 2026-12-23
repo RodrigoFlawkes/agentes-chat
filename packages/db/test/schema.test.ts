@@ -63,6 +63,15 @@ describe("migrations", () => {
   });
 });
 
+test("usage is vacuumed as it grows, a setting only a migration can give", async () => {
+  const rows = rowsOf(
+    await db.execute(sql`select reloptions::text as options from pg_class where relname = 'usage_records'`),
+  );
+  expect(rows).toEqual([
+    { options: "{autovacuum_vacuum_insert_scale_factor=0.01,autovacuum_vacuum_scale_factor=0.02}" },
+  ]);
+});
+
 describe("agents", () => {
   test("a new agent asks only for what is risky", async () => {
     const { org } = await seed();

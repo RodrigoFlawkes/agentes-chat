@@ -92,6 +92,11 @@ test("a call in a voice channel: start, the live list, an agent in, the transcri
   });
   expect(quieted.status).toBe(200);
   expect(voice.quiet.has(`${call.id}:${agentId}`)).toBe(true);
+  const unseen = await owner(`/api/app/organizations/${orgId}/calls/${call.id}/agents/${agentId}/screen`, {
+    method: "DELETE",
+  });
+  expect(unseen.status).toBe(200);
+  expect(voice.shared).toEqual([{ callId: call.id, agentId, on: false }]);
   const out = await owner(`/api/app/organizations/${orgId}/calls/${call.id}/people/someone-else`, { method: "DELETE" });
   expect(out.status).toBe(200);
   expect(voice.removed).toEqual([{ callId: call.id, identity: "u:someone-else" }]);

@@ -11,13 +11,14 @@ export type MeetingPlatform = "meet" | "teams";
 
 /**
  * `recording`: whether it can film calls (absent: no). `meetings.guest`: the platforms it can seat the right hand on as
- * a guest now (absent: none).
+ * a guest now (absent: none). `ownAiOrgs`: the workspaces whose agents think on their own AI in calls (absent: all).
  */
 export type VoiceServiceConfig = {
   calls: "off" | "on";
   orgs: "all" | string[];
   recording?: "on" | "off";
   meetings?: { guest: MeetingPlatform[] };
+  ownAiOrgs?: "all" | string[];
 };
 
 /**

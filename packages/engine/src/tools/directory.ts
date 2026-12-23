@@ -27,8 +27,15 @@ export const DIRECTORY_MAX_CHARS = 100_000;
 /** Matches `find_tools` returns by default, and at most. */
 export const FIND_DEFAULT = 8;
 export const FIND_MAX = 20;
-/** A match's input schema in the result, at most (characters). */
+/** A match's description and input schema in the result, at most (characters). */
+const SAID_CHARS = 300;
 const SCHEMA_CHARS = 1_500;
+/**
+ * The same for the best match, the one most likely called next: whole. A cut schema loses its last fields, and an agent
+ * that never saw them finds them out by failing (`browser_do`'s steps, 4,000 characters, took it five calls).
+ */
+const BEST_SAID_CHARS = 3_000;
+export const WHOLE_SCHEMA_CHARS = 9_000;
 /** Listed tools whose input an `EVERY_TOOL` search shows: the best matches only, so an answer stays small. */
 const EVERY_INPUTS = 3;
 
@@ -715,7 +722,7 @@ function docOf(t: ToolDefinition, prefix: string) {
   return [...words(name), ...words(name), ...words(t.description), ...words(input)].map(stem);
 }
 
-/** BM25 ranking of the connector's tools for a query (best first, only tools that match). */
+/** BM25 ranking of the connector's tools for a query (best first, only tools that match); one it names in full leads. */
 export function rankTools(tools: ToolDefinition[], prefix: string, query: string): ToolDefinition[] {
   const terms = [...new Set(words(query).map(stem))];
   if (terms.length === 0) return [];
@@ -723,6 +730,12 @@ export function rankTools(tools: ToolDefinition[], prefix: string, query: string
   const avg = docs.reduce((n, d) => n + d.length, 0) / Math.max(docs.length, 1);
   const df = new Map<string, number>();
   for (const d of docs) for (const w of new Set(d)) df.set(w, (df.get(w) ?? 0) + 1);
+  const named = new Set(
+    query
+      .toLowerCase()
+      .split(/[^a-z0-9_]+/)
+      .filter((w) => w.includes("_")),
+  );
   const k1 = 1.2;
   const b = 0.75;
   const scored = docs.map((d, i) => {
@@ -738,14 +751,19 @@ export function rankTools(tools: ToolDefinition[], prefix: string, query: string
   });
   return scored
     .filter((s) => s.score > 0)
-    .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
+    .sort(
+      (a, b) =>
+        Number(named.has(b.tool.name.toLowerCase())) - Number(named.has(a.tool.name.toLowerCase())) ||
+        b.score - a.score ||
+        a.tool.name.localeCompare(b.tool.name),
+    )
     .map((s) => s.tool);
 }
 
 /** A tool's input schema, short enough for a search result: `required` first, so the cut never takes it. */
-export function compactSchema(schema: JsonSchema) {
+export function compactSchema(schema: JsonSchema, max = SCHEMA_CHARS) {
   const text = JSON.stringify({ required: schema.required, ...schema });
-  return text.length > SCHEMA_CHARS ? `${cutText(text, SCHEMA_CHARS)}…` : text;
+  return text.length > max ? `${cutText(text, max)}…` : text;
 }
 
 /** How a person gets a connector the agent lacks, with the place in the app. */
@@ -819,9 +837,17 @@ function findTools(
   const more = matches.slice(ready.length);
   const parts: string[] = plugins ? [plugins] : [];
   const withInput = new Set(matches.slice(0, listedInputs));
-  const listedInput = (t: ToolDefinition) => (withInput.has(t) ? `\n  input: ${compactSchema(t.inputSchema)}` : "");
+  const best = matches[0];
+  const said = (t: ToolDefinition) => cutText(t.description, t === best ? BEST_SAID_CHARS : SAID_CHARS);
+  let cut = false;
+  const inputOf = (t: ToolDefinition) => {
+    const schema = compactSchema(t.inputSchema, t === best ? WHOLE_SCHEMA_CHARS : SCHEMA_CHARS);
+    if (t !== best && schema.endsWith("…")) cut = true;
+    return `\n  input: ${schema}`;
+  };
+  const listedInput = (t: ToolDefinition) => (withInput.has(t) ? inputOf(t) : "");
   if (ready.length > 0) {
-    const names = ready.map((t) => `- ${t.name}: ${cutText(t.description, 300)}${listedInput(t)}`);
+    const names = ready.map((t) => `- ${t.name}: ${said(t)}${listedInput(t)}`);
     // A computer brain's harness may still list what it had when it started: `use_tool` runs these too.
     const them = ready.length > 1 ? "them" : "it";
     parts.push(
@@ -831,14 +857,16 @@ function findTools(
   if (more.length > 0) {
     const lines = more.map((t) =>
       listed.has(t)
-        ? `- ${t.name} (already in your tool list: call it directly): ${cutText(t.description, 300)}${listedInput(t)}`
-        : `- ${t.name}${t.alwaysApproved ? " (always approved: runs without asking)" : sensitive(t) ? " (asks a person's approval; its input includes why)" : ""}: ${cutText(t.description, 300)}\n  input: ${compactSchema(t.inputSchema)}`,
+        ? `- ${t.name} (already in your tool list: call it directly): ${said(t)}${listedInput(t)}`
+        : `- ${t.name}${t.alwaysApproved ? " (always approved: runs without asking)" : sensitive(t) ? " (asks a person's approval; its input includes why)" : ""}: ${said(t)}${inputOf(t)}`,
     );
     // The exact call: a CLI with a `use_tool` of its own (Grok Build) takes a bare "use_tool" for its own.
     parts.push(
       `${label} tools for "${query}" (run one with ${useName}: {"tool": "<its name>", "arguments": {…}}):\n${lines.join("\n")}`,
     );
   }
+  if (cut)
+    parts.push("An input that ends in … is cut: search for that tool's name to see all of it before you call it.");
   // What it does in one sentence, never its input: nothing here is a way to call it.
   const named = (t: ToolDefinition) => `- ${t.name}: ${oneLine(t.description.split(/(?<=[.!?])\s/)[0] ?? "", 200)}`;
   const byPermission = new Map<string, string[]>();

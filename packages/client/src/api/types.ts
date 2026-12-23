@@ -4380,7 +4380,7 @@ export interface AgentActionTarget {
  *   `memory.forgotten`: `text`
  * - `routine.created`: `name`, `rule` (an `ApiRule`, said in the person's language), `schedule` (the server's
  *   English words, never shown), `active`; `routine.updated`: `name`,
- *   `fields` (name, prompt, target, schedule, active), `active`, `schedule`
+ *   `fields` (name, prompt, target, schedule, active, model), `active`, `schedule`
  * - `channel.agent_added`: `agentId`, `agentName`, `agentHandle`, `channel`
  * - `channel.lead_changed` (ADR 0095): `channel`, `agentId`, `agentName`, `agentHandle` (null: the channel has no
  *   responsible agent now), `self` (the agent made itself responsible), `previousAgentId`, `previousAgentName`
@@ -5691,6 +5691,11 @@ export interface Routine {
   /** Who thinks for it, and on which computer (`machineName` null for the API). */
   brain: { kind: BrainKind; machineName: string | null };
   /**
+   * The model its runs think with (ADR 0331), by its name (null on Automático); null: its agent's. Absent from older
+   * servers.
+   */
+  model?: { value: string; label: string | null } | null;
+  /**
    * The last 7 days: `ok` counts runs that reported; `skipped` slots that didn't run (replaced ones too);
    * `total` their sum, without the runs a person stopped.
    */
@@ -5869,7 +5874,22 @@ export type RoutinePatch = Partial<Omit<RoutineInput, "name">> & {
   ownActions?: string[];
   /** "Pode virar hábito" (ADR 0317): on, its agent may be asked for one; off retires its habit at once. */
   scriptsAllowed?: boolean;
+  /** The model its runs think with (ADR 0331): `auto` or one its agent's AI offers; null: its agent's. */
+  model?: string | null;
 };
+
+/** `GET …/routines/{id}/model`: what it may think with, for who may change it. */
+export interface RoutineModelView {
+  brain: BrainKind;
+  /** Its agent's model: `auto`, one, or null for its brain's default. */
+  agentModel: string | null;
+  /** Its computer brain with its models; empty on the API, whose models are the catalog's. */
+  options: BrainOption[];
+  /** The coding plan of its agent's account; on the API, whose models its key calls. */
+  provider: string | null;
+  /** On the API through an endpoint of the workspace: the key its models belong to. */
+  endpointKey: string | null;
+}
 
 /** Natural language → cron, in the workspace time zone (the backend decides). */
 export type ScheduleParse =

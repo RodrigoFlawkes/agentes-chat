@@ -2,11 +2,21 @@
 
 import type { CallMediaList } from "@agenteschat/adapters";
 import type { LiveKind } from "@agenteschat/live";
+import type { NoAiReason } from "../ai-status";
 
 export type CallKind = "dm" | "channel";
 export type CallParticipantState = "ringing" | "joining" | "in" | "left" | "declined" | "missed";
 export type CallEndReason = "empty" | "idle" | "service" | "deleted" | "stale";
 export type CallVoice = "on" | "capped";
+
+/**
+ * Why an agent's AI can't answer in a call now. `not_yours`: its plan doesn't answer that person; `getting_ready`: its
+ * computer is coming back; `offline`: its computer is off; `failing`: it gave no answer.
+ */
+export type CallAiCode = "no_ai" | "limit" | "budget" | "not_yours" | "getting_ready" | "offline" | "failing";
+
+/** `reason`: the cause in more detail; `resetsAt` (ISO): when a limit ends; `people`: the only user ids it can't answer (absent: everyone). */
+export type CallAgentAi = { code: CallAiCode; reason?: NoAiReason; resetsAt?: string; people?: string[] };
 
 export type CallParticipantView = {
   kind: "person" | "agent";
@@ -20,6 +30,8 @@ export type CallParticipantView = {
   screenAsked?: boolean;
   /** Agents only: the person in control of its desktop from this call; null while nobody is. */
   controlledBy?: string | null;
+  /** Agents only: why its AI can't answer now; null while it can. */
+  ai?: CallAgentAi | null;
 } & CallMediaView;
 
 /**

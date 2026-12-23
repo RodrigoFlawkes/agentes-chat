@@ -9,6 +9,7 @@ import {
 import { and, eq, schema, sql } from "@agenteschat/db";
 import {
   applyVoiceEvents,
+  type CallAgentAi,
   type CallRecapCard,
   type CallsEngine,
   callMedia,
@@ -207,6 +208,22 @@ test("each one's microphone, camera and screen reach the call's view for the sid
   // Out of the call, nothing a device says sticks.
   await callMedia(calls, f.owner.id, f.org.id, call.id, { micOn: true, cameraOn: true, screenOn: true });
   expect(await seen(f.owner.id)).toMatchObject({ micOn: null });
+  await endCall(calls, call.id, "empty");
+});
+
+test("why an agent's AI can't answer reaches the call's view, on agents only", async () => {
+  const room = await channel("standup-ai");
+  await f.db.insert(schema.channelMembers).values({ orgId: f.org.id, channelId: room.id, agentId: f.agent.id });
+  const { call } = await startOrJoinCall(calls, f.owner.id, f.org.id, room.id);
+  await inviteAgent(calls, f.owner.id, f.org.id, call.id, f.agent.id);
+  const seen = async (id: string) =>
+    (await getCall(calls, f.owner.id, f.org.id, call.id)).participants.find((p) => p.id === id);
+  expect((await seen(f.agent.id))?.ai).toBeNull();
+  expect(await seen(f.owner.id)).not.toHaveProperty("ai");
+
+  const ai = { code: "limit", reason: "plan_limit", resetsAt: "2026-12-12T18:00:00.000Z", people: [f.owner.id] };
+  await f.db.update(schema.callParticipants).set({ ai }).where(eq(schema.callParticipants.agentId, f.agent.id));
+  expect((await seen(f.agent.id))?.ai).toEqual(ai as CallAgentAi);
   await endCall(calls, call.id, "empty");
 });
 
@@ -1109,6 +1126,10 @@ test("the recap reads every line, cut ones too, with the workspace's names and p
   const [read] = recapRead;
   expect(read?.system).toContain("every distinct problem");
   expect(read?.system).toContain("Something praised, or said to work, is no problem and no item.");
+  // Taken back or said in fun, it is no next step.
+  expect(read?.system).toContain(
+    'Something said and then taken back ("actually, leave it", "não, esquece"), and something said as a joke, is no item and no decision',
+  );
   expect(read?.content).toContain("I looked at the build logs and the slowest step—");
   const [names] = read?.content.split("\n") ?? [];
   expect(names).toStartWith("Names and products: ");

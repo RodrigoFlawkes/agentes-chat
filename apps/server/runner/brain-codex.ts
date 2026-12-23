@@ -222,6 +222,10 @@ export const CODEX_CHAT_OFF = [
  * Our bridge's tools offered to the model directly. Codex's catalog makes its models `code_mode_only` (gpt-5.6 and
  * gpt-6 in 0.164.0), which otherwise hides every MCP tool inside `exec`; some runners have no code-mode host for that
  * `exec` to call, so the tool fails before it reaches our bridge.
+ *
+ * Inside `exec` they cost 62% fewer input tokens and save no time (2026-12-23), and break in two more ways (0.177.3):
+ * a call still out after 30 s (an approval, a long plan) hands the turn back to the model, which can end it without
+ * ever hearing the answer, and a tool's picture reaches the model as base64 text.
  */
 export const CODEX_DIRECT_MCP_CONFIG = `features.code_mode.direct_only_tool_namespaces=${JSON.stringify([`mcp__${CODEX_MCP_SERVER}`])}`;
 

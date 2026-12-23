@@ -1,4 +1,4 @@
-import type { CallIceServer as IceServer } from "@agenteschat/client";
+import type { CallAgentAi, CallIceServer as IceServer } from "@agenteschat/client";
 /**
  * The calls contract as the server answers it (`/api/app/organizations/{orgId}/calls/*`, ADR 0297). Kept here until the
  * shared client carries it; the shapes are the server's, field for field.
@@ -32,6 +32,8 @@ export interface CallParticipant extends CallMedia {
   screenAsked?: boolean;
   /** Agents only: the person in control of its computer from this call (null: nobody). Absent from an older server. */
   controlledBy?: string | null;
+  /** Agents only: why its AI can't answer now (null: it can). Absent from an older server. */
+  ai?: CallAgentAi | null;
 }
 
 export interface CallView {

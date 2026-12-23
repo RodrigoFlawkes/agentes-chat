@@ -2,15 +2,29 @@ import { afterEach, expect, mock, test } from "bun:test";
 import type { ApiClient, DesktopStatus, DesktopViewState } from "@agenteschat/client";
 import { NO_MARKS } from "@agenteschat/client/lib/call-room";
 import { useSeat } from "@agenteschat/client/lib/seat-context";
-import { environmentManager } from "@tanstack/react-query";
+import { environmentManager, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { LODI_ID, withRightHand } from "../../../web/test/fake-api";
 import type { RoomMember } from "../../src/features/calls/logic";
 import type { RoomHandlers } from "../../src/features/calls/room-sfu";
 import type { CallsApi } from "../../src/features/calls/routes";
-import type { MediaRequest } from "../../src/features/calls/types";
+import type { CallView, MediaRequest } from "../../src/features/calls/types";
 import { goTo } from "../native";
-import { ADA_ID, controls, on, phone, press, seedState, settle, show, until, words } from "../render";
+import {
+  ADA_ID,
+  ATLAS_ID,
+  controls,
+  ORG_ID,
+  on,
+  phone,
+  press,
+  pressable,
+  seedState,
+  settle,
+  show,
+  until,
+  words,
+} from "../render";
 
 /** The server as the screen asks it. */
 let screenCalls: Partial<CallsApi> = {};
@@ -60,6 +74,10 @@ mock.module("../../src/features/calls/hand", () => ({
 }));
 const { callLeft, callNow, forgetCall, joinCall, leaveCall, setMic } = await import("../../src/features/calls/session");
 const { CallScreen } = await import("../../src/features/calls/CallScreen");
+const { ControlTakenOver } = await import("../../src/features/calls/entry");
+const { callKeys } = await import("../../src/features/calls/queries");
+/** The person signed in. */
+const ME = seedState().me?.user.id ?? "";
 
 /** The server, where I am in the call from another device (`in`) or only on my way (`joining`). */
 function server(state: "in" | "joining") {
@@ -251,15 +269,49 @@ test("a person's shared screen takes the main place, opening until its picture c
   expect(on().queryByText("Sharing their screen")).toBeNull();
 });
 
+/** The agent's screen in the main place: true; opening out of sight and out of reach: false; not drawn: null. */
+const onStage = (agentId: string) => {
+  const picture = on().queryByText(new RegExp(`^the screen of ${agentId}`));
+  return picture && picture.closest("[data-untouchable][aria-hidden]") === null;
+};
+const showing = (agentId: string) => there(`a:${agentId}`, { marks: { ...NO_MARKS, screen: true } });
+
+test("an agent's screen takes the main place once its picture is up; the one there keeps it until then", async () => {
+  await inCall();
+  room?.onMembers([there("u:me"), showing(ADA_ID)]);
+  await settle();
+  // The tiles have the stage: no strip of people yet.
+  expect(onStage(ADA_ID)).toBe(false);
+  expect(on().queryByLabelText("People in the call")).toBeNull();
+  watching.get(ADA_ID)?.("live");
+  await settle();
+  expect(onStage(ADA_ID)).toBe(true);
+  expect(on().getByLabelText("People in the call")).toBeTruthy();
+  room?.onMembers([there("u:me"), showing(ADA_ID), showing(ATLAS_ID)]);
+  await settle();
+  expect([onStage(ADA_ID), onStage(ATLAS_ID)]).toEqual([true, false]);
+  watching.get(ATLAS_ID)?.("live");
+  await settle();
+  expect([onStage(ADA_ID), onStage(ATLAS_ID)]).toEqual([null, true]);
+  // Back to the first: it opens anew, never on the stage from the time before.
+  room?.onMembers([there("u:me"), showing(ADA_ID), there(`a:${ATLAS_ID}`)]);
+  await settle();
+  expect([onStage(ADA_ID), onStage(ATLAS_ID)]).toEqual([false, null]);
+});
+
 test("an agent's screen this person can't watch gives the stage back to the tiles until it is shared again", async () => {
   await inCall();
   const sharing = there(`a:${ADA_ID}`, { marks: { ...NO_MARKS, screen: true } });
   room?.onMembers([there("u:me"), sharing]);
   await settle();
-  expect(on().getByText(`the screen of ${ADA_ID}`)).toBeTruthy();
+  expect(onStage(ADA_ID)).toBe(false);
   watching.get(ADA_ID)?.("live");
   await settle();
-  expect(on().getByText(`the screen of ${ADA_ID}`)).toBeTruthy();
+  expect(onStage(ADA_ID)).toBe(true);
+  // One that drops keeps its place while it comes back.
+  watching.get(ADA_ID)?.("connecting");
+  await settle();
+  expect(onStage(ADA_ID)).toBe(true);
   watching.get(ADA_ID)?.("offline");
   await settle();
   expect(on().queryByText(`the screen of ${ADA_ID}`)).toBeNull();
@@ -291,6 +343,9 @@ test("a computer that couldn't show its agent's screen is woken, and the screen 
   expect(asked.at(-1)).toBe(false);
   up = true;
   await until(() => expect(on().getByText(`the screen of ${ADA_ID}`)).toBeTruthy());
+  watching.get(ADA_ID)?.("live");
+  await settle();
+  expect(onStage(ADA_ID)).toBe(true);
   environmentManager.setIsServer(() => server);
 }, 15_000);
 
@@ -305,8 +360,11 @@ test("a call that drops while I'm muted comes back muted, with a microphone to t
   expect(callNow()?.mic).toBe(false);
 });
 
+/** What the call's screen asked of its server, by route. */
+const sent: unknown[][] = [];
 /** The call's screen with Lodi showing its computer; `control`: what the server says of who is in control. */
-async function lodiShowing(control: { controlledBy?: string | null }) {
+async function lodiShowing(control: { controlledBy?: string | null }, others: object[] = [], more: ReactNode = null) {
+  sent.length = 0;
   connects = async () => ({ disconnect: async () => undefined });
   const s = server("in");
   screenCalls = {
@@ -319,18 +377,29 @@ async function lodiShowing(control: { controlledBy?: string | null }) {
         participants: [
           { kind: "person", id: "me", state: "in", voice: null },
           { kind: "agent", id: LODI_ID, state: "in", voice: "on", ...control },
+          ...others,
         ],
       }) as never,
+    stopAgentScreen: async (...args) => void sent.push(["stopAgentScreen", ...args.slice(1)]),
   };
   await join(s.calls);
   room?.onMembers([there("u:me"), there(`a:${LODI_ID}`, { marks: { ...NO_MARKS, screen: true } })]);
-  await show(<CallScreen callId="call" />, { state: withRightHand(seedState()) });
+  await show(
+    <>
+      <CallScreen callId="call" />
+      <ControlTakenOver />
+      {more}
+    </>,
+    { state: withRightHand(seedState()) },
+  );
   await settle(4);
 }
 
 test("an agent's shown computer in someone's control says who; a tap opens the place this call shows, for this call", async () => {
   await lodiShowing({ controlledBy: "u-joao" });
   expect(words()).toContain("João is in control");
+  // On its tile, beside that person's own face.
+  expect(on().getByRole("img", { name: "João" }).parentElement?.textContent).toContain("João is in control");
   await press(/^Lodi, João is in control/);
   expect(phone.opened).toEqual([
     { pathname: "/computer/[agentId]", params: { agentId: LODI_ID, seat: "shared", call: "call" } },
@@ -347,6 +416,60 @@ test("on a server whose calls share no control, a tap opens the computer for no 
   phone.opened.length = 0;
   await press(/^Lodi/);
   expect(phone.opened).toEqual([{ pathname: "/computer/[agentId]", params: { agentId: LODI_ID, seat: "shared" } }]);
+});
+
+test("anyone in the call takes an agent's screen off it from its tile's menu; no such choice with none shown", async () => {
+  await lodiShowing({});
+  await press(/^Lodi/, { hold: 1 });
+  await press("Stop sharing Lodi's screen");
+  expect(sent).toEqual([["stopAgentScreen", "call", LODI_ID]]);
+  room?.onMembers([there("u:me"), there(`a:${LODI_ID}`)]);
+  await settle(4);
+  await press(on().getByLabelText(/^Lodi/), { hold: 1 });
+  expect(pressable("Mute for me")).not.toBeNull();
+  expect(pressable("Stop sharing Lodi's screen")).toBeNull();
+});
+
+test("Invite ends with who is in the call or on their way, off and with why", async () => {
+  // Ada is in the call's media before its row says so.
+  await lodiShowing({}, [{ kind: "person", id: "u-joao", state: "ringing", voice: null }]);
+  room?.onStatus("connected");
+  room?.onMembers([there("u:me"), there(`a:${LODI_ID}`), there(`a:${ADA_ID}`)]);
+  await settle(4);
+  await press("More");
+  await press("Invite");
+  await settle(4);
+  const rows = controls();
+  const off = rows.filter((row) => row.endsWith("(off)"));
+  expect(off).toHaveLength(3);
+  expect(rows.slice(-3)).toEqual(off);
+  expect(off.find((row) => row.startsWith("João"))).toContain("Ringing");
+  expect(off.find((row) => row.startsWith("Ada"))).toContain("Already in the call");
+  expect(off.find((row) => row.startsWith("Lodi"))).toContain("Already in the call");
+});
+
+test("control someone in the call took over from me: I read who has it now; handed back by me, nothing", async () => {
+  let queries: QueryClient | undefined;
+  const Probe = () => {
+    queries = useQueryClient();
+    return null;
+  };
+  await lodiShowing({ controlledBy: ME }, [], <Probe />);
+  const control = async (controlledBy: string | null) => {
+    queries?.setQueryData<CallView>(callKeys.call(ORG_ID, "call"), (call) =>
+      call
+        ? { ...call, participants: call.participants.map((p) => (p.kind === "agent" ? { ...p, controlledBy } : p)) }
+        : call,
+    );
+    await settle(4);
+  };
+  const said = "João is now in control of Lodi's computer";
+  await control(null);
+  await control("u-joao");
+  expect(words()).not.toContain(said);
+  await control(ME);
+  await control("u-joao");
+  expect(words()).toContain(said);
 });
 
 /** The ring screen of a call that rings me, and the server's answer to Decline. */

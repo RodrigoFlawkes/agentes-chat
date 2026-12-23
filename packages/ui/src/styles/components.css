@@ -361,7 +361,7 @@ html:not([data-pointer]) .ac-rings-inside :is(.ac-btn, .ac-select__trigger):focu
   align-self: flex-start;
 }
 .ac-iconline > :first-child,
-.ac-call-tile__chip[data-control] > svg,
+.ac-call-tile__chip[data-control] > :first-child,
 .ac-call-tile__name > [role="img"] {
   flex: none;
   /* Browsers without the lh unit: the page's 22px line. */
@@ -371,13 +371,13 @@ html:not([data-pointer]) .ac-rings-inside :is(.ac-btn, .ac-select__trigger):focu
    unknown, so it would replace the fallback there and then compute to none. */
 @supports (top: 1lh) {
   .ac-iconline > :first-child,
-  .ac-call-tile__chip[data-control] > svg,
+  .ac-call-tile__chip[data-control] > :first-child,
   .ac-call-tile__name > [role="img"] {
     translate: 0 calc(0.5lh - var(--cap-mid) - 50%);
   }
 }
 /* A face keeps its initials' small type but takes the row's line, so its `lh` is the line it sits on. */
-.ac-iconline > .ac-avatar:first-child {
+:is(.ac-iconline, .ac-call-tile__chip[data-control]) > .ac-avatar:first-child {
   line-height: inherit;
 }
 
@@ -17928,17 +17928,16 @@ html:not([data-pointer]) .ac-call-tile__pick:focus-visible {
 }
 .ac-call-tile[data-foot="under"] .ac-call-tile__chip[data-control] {
   flex: 0 1 auto;
-  min-width: 0;
   color: var(--ink);
 }
-.ac-call-tile[data-foot="under"] .ac-call-tile__chip[data-control] > span {
+.ac-call-tile[data-foot="under"] .ac-call-tile__chip[data-control] > .ac-call-tile__control {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   line-clamp: 1;
   overflow: hidden;
 }
-.ac-call-tile[data-foot-action] .ac-call-tile__chip[data-control] > span {
+.ac-call-tile[data-foot-action] .ac-call-tile__chip[data-control] > .ac-call-tile__control {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
@@ -17961,10 +17960,10 @@ html:not([data-pointer]) .ac-call-tile__pick:focus-visible {
 }
 /* Beside the button its words would run to three lines: the icon stays, the words for a screen reader. */
 @container (max-width: 339px) {
-  .ac-call-tile[data-foot-action] .ac-call-tile__chip[data-control] > svg {
+  .ac-call-tile[data-foot-action] .ac-call-tile__chip[data-control] > :first-child {
     translate: 0;
   }
-  .ac-call-tile[data-foot-action] .ac-call-tile__chip[data-control] > span {
+  .ac-call-tile[data-foot-action] .ac-call-tile__chip[data-control] > .ac-call-tile__control {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -17979,11 +17978,11 @@ html:not([data-pointer]) .ac-call-tile__pick:focus-visible {
   .ac-call-tile[data-foot-action] .ac-call-tile__name {
     display: none;
   }
-  .ac-call-tile__chip[data-control] > svg {
+  .ac-call-tile__chip[data-control] > :first-child {
     translate: 0;
   }
   .ac-call-tile__chip:not([data-control]),
-  .ac-call-tile__chip[data-control] > span {
+  .ac-call-tile__chip[data-control] > .ac-call-tile__control {
     position: absolute;
     width: 1px;
     height: 1px;

@@ -264,6 +264,11 @@ export const routines = pgTable(
      * default while habits are tried out, a person turns it on; off, it has none.
      */
     scriptsAllowed: boolean().notNull().default(false),
+    /**
+     * The model its runs think with, on the brain it was picked for (ADR 0331); null: its agent's. While the agent
+     * thinks with another brain it means nothing, and the agent's is used.
+     */
+    model: jsonb().$type<{ brain: string; model: string }>(),
     nextRunAt: timestamp({ withTimezone: true }),
     lastRunAt: timestamp({ withTimezone: true }),
     createdByUserId: text().references(() => users.id, { onDelete: "set null" }),

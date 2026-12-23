@@ -1382,6 +1382,13 @@ test("the talker there knows nothing of the workspace's own work: no step, no li
     { id: crypto.randomUUID(), type: "media", callId: m.callId, identity: `a:${lodi}`, ...on },
   ]);
   await Bun.sleep(50);
+  // What the workspace writes in the call's chat meanwhile stays the workspace's too.
+  await insertMessage(f.db, {
+    orgId: f.org.id,
+    channelId: here.id,
+    author: { type: "person", userId: f.owner.id },
+    body: "We can go down to 30",
+  });
   const heard: boolean[] = [];
   await voiceReply(
     deps,

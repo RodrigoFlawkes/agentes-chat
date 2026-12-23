@@ -128,8 +128,11 @@ export const hear = (event: string, run: (what?: unknown) => void) => {
 export const tell = (event: string, what?: unknown) => {
   for (const run of [...(heard.get(event) ?? [])]) run(what);
 };
-/** The app in front ("active") or not, this screen on top or under another one, or only peeked at, and the keyboard up. */
-export const now = { app: "active", focused: true, peeking: false, keyboard: false };
+/**
+ * The app in front ("active") or not, this screen on top or under another one, or only peeked at, the keyboard up, and
+ * the path of the screen on top.
+ */
+export const now = { app: "active", focused: true, peeking: false, keyboard: false, path: "/" };
 export const goTo = (next: Partial<typeof now>) => {
   const { app } = now;
   Object.assign(now, next);
@@ -219,7 +222,7 @@ export function resetPhone() {
     at: 0,
   });
   Object.assign(chatList, { gap: 0, ready: true, moves: [], props: {}, firstEnd: 0 });
-  Object.assign(now, { app: "active", focused: true, peeking: false, keyboard: false });
+  Object.assign(now, { app: "active", focused: true, peeking: false, keyboard: false, path: "/" });
   keyboard.height.set(0);
   keyboard.progress.set(0);
   setAlerts([]);
@@ -791,7 +794,11 @@ standIn("expo-router", () => ({
   useRouter: () => router,
   useLocalSearchParams: useParams,
   useGlobalSearchParams: useParams,
-  usePathname: () => "/",
+  usePathname: () =>
+    useSyncExternalStore(
+      (changed) => hear("screen", changed).remove,
+      () => now.path,
+    ),
   useSegments: () => [],
   useRoute: () => ({ key: "screen", name: "screen", params: useParams() }),
   useNavigation: () => navigation,
