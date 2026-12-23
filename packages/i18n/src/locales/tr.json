@@ -4712,7 +4712,8 @@
       "schedule": "zamanlamayı",
       "active": "durumu",
       "access": "kendi başına neler yapabileceğini",
-      "report": "ne zaman paylaşım yapacağını"
+      "report": "ne zaman paylaşım yapacağını",
+      "model": "modeli"
     },
     "someFields": "bazı alanları",
     "someone": "biri",
@@ -9880,7 +9881,12 @@
         "always": "Yeni bir şey olmasa da",
         "when_new": "Yeni bir şey yoksa sessiz kalır"
       },
-      "ownActions": "Kendisi yapar"
+      "ownActions": "Kendisi yapar",
+      "model": "Model"
+    },
+    "model": {
+      "agents": "{{name}} ile aynı",
+      "hint": "Yalnızca bu rutinin çalıştırmaları kullanır. Daha hafif bir model daha az harcar ve basit kontrollere yeter."
     },
     "ownActions": {
       "hint": "Her çalıştırma bunları ve diğer olağan değişiklikleri bağlı uygulamalarında sormadan yapar. Diğer gönderimler, silmeler, ödemeler ve davetler önce bir kişinin onayını ister. Ajan her zaman soruyorsa her şey onay ister. Hiç sormuyorsa hiçbir şey istemez.",
@@ -26884,6 +26890,7 @@
     "invitePeople": "Kişiler",
     "inviteAgents": "Ajanlar",
     "inviteJoins": "Henüz bu kanalda değil",
+    "inviteIn": "Zaten aramada",
     "ringing": "Çalıyor",
     "inProgress": "Arama sürüyor",
     "nobody": "Aramada kimse yok",
@@ -26958,7 +26965,8 @@
     "raiseHand": "El kaldır",
     "control": {
       "shared": "Kontrol sizde. Aramadaki herkes bu ekranı görüyor.",
-      "alone": "Kontrol sizde. Bu ekranı yalnızca siz görüyorsunuz."
+      "alone": "Kontrol sizde. Bu ekranı yalnızca siz görüyorsunuz.",
+      "takenOver": "{{agent}} ajanının bilgisayarının kontrolü artık {{person}} kişisinde"
     },
     "popOut": "Ayrı pencerede aç",
     "backToApp": "Uygulamaya dön",
@@ -26980,6 +26988,7 @@
       "unpinName": "{{name}} sabitlemesini kaldır",
       "muteForAll": "Herkes için sesi kapat",
       "mutedForYou": "Sizin için sesi kapalı",
+      "stopScreen": "{{name}} adlı katılımcının ekran paylaşımını durdur",
       "poorLink": "Zayıf bağlantı",
       "weakLink": "{{name}}: bağlantı zayıf",
       "cameraStuck": "Diğerleri kameranızı göremiyor",
@@ -27052,6 +27061,7 @@
       "input": "Devam etmeden önce sohbette senden bir şeye ihtiyacım var.",
       "failed": "Bunu bitiremedim. Birazdan bana tekrar sor.",
       "noAi": "Şu anda çalışabileceğim bir yapay zekâ yok, bu yüzden bunu henüz yapamıyorum. Eksik olan sohbette görünüyor.",
+      "inTurn": "Önce başka bir şeyi bitiriyorum. Bunu hemen ardından yapacağım.",
       "wait": {
         "plan": "Planım sınırına ulaştı. Sıfırlanır sıfırlanmaz bunu yapacağım.",
         "planAt": "Planım sınırına ulaştı. Sıfırlandığında, {{when}}, bunu yapacağım.",

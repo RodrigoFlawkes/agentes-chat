@@ -1,5 +1,5 @@
 import type { VoiceAgentNow, VoiceAgentPause, VoiceService } from "@agenteschat/adapters";
-import { and, desc, type Executor, eq, inArray, or, schema, sql } from "@agenteschat/db";
+import { and, desc, type Executor, eq, inArray, schema, sql } from "@agenteschat/db";
 import { plainLine } from "@agenteschat/ui/markdown";
 import { clipText } from "@agenteschat/ui/widgets/spec";
 import { activityOf } from "../agent-status";
@@ -7,8 +7,9 @@ import { webAddress } from "../browser/handoff";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../tools/types";
 import { hostOf } from "../vault/views";
 import { WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from "../web-tools";
+import { callAskBehind } from "./asked";
 import { outsideMeetingOf } from "./calls";
-import { askedIn, callOfRun } from "./tools";
+import { callOfRun } from "./tools";
 
 const { agentQuestions, agentRuns, approvals, browserHandoffs, users } = schema;
 
@@ -198,6 +199,9 @@ export async function pausedWork(
   const waiting = await db
     .select({
       id: agentRuns.id,
+      orgId: agentRuns.orgId,
+      agentId: agentRuns.agentId,
+      triggerMessageId: agentRuns.triggerMessageId,
       calls: sql<Parameters<typeof pauseOf>[2]["calls"]>`${agentRuns.transcript}->'pending'->'calls'`,
     })
     .from(agentRuns)
@@ -206,12 +210,12 @@ export async function pausedWork(
         eq(agentRuns.orgId, call.orgId),
         eq(agentRuns.agentId, run.agentId),
         inArray(agentRuns.status, ["waiting_approval", "waiting_input"]),
-        or(eq(agentRuns.id, run.id), askedIn(call.orgId, call.id)),
       ),
     )
     .orderBy(desc(agentRuns.createdAt))
-    .limit(5);
+    .limit(20);
   for (const w of waiting) {
+    if (w.id !== run.id && (await callAskBehind(db, w))?.callId !== call.id) continue;
     const pause = await pauseOf(db, call.id, w);
     if (pause) return pause;
   }

@@ -4905,7 +4905,8 @@
       "schedule": "la pianificazione",
       "active": "lo stato",
       "access": "cosa può fare da sola",
-      "report": "quando pubblica"
+      "report": "quando pubblica",
+      "model": "il modello"
     },
     "someFields": "alcuni campi",
     "someone": "qualcuno",
@@ -10290,7 +10291,12 @@
         "always": "Anche senza novità",
         "when_new": "In silenzio quando non c'è nulla di nuovo"
       },
-      "ownActions": "Fa da sola"
+      "ownActions": "Fa da sola",
+      "model": "Modello"
+    },
+    "model": {
+      "agents": "Lo stesso di {{name}}",
+      "hint": "Lo usano solo le esecuzioni di questa routine. Un modello più leggero consuma meno e basta per i controlli semplici."
     },
     "ownActions": {
       "hint": "Ogni esecuzione fa queste azioni nelle tue app collegate senza chiedere, e anche le altre modifiche comuni. Altri invii, eliminazioni, pagamenti e inviti chiedono prima l’approvazione di una persona. Se l’agente chiede sempre, tutto chiede l’approvazione. Se non chiede mai, niente la chiede.",
@@ -27831,6 +27837,7 @@
     "invitePeople": "Persone",
     "inviteAgents": "Agenti",
     "inviteJoins": "Non ancora in questo canale",
+    "inviteIn": "Già nella chiamata",
     "ringing": "Sta squillando",
     "inProgress": "Chiamata in corso",
     "nobody": "Nessuno è nella chiamata",
@@ -27907,7 +27914,8 @@
     "raiseHand": "Alza la mano",
     "control": {
       "shared": "Hai il controllo. Tutti nella chiamata vedono lo schermo.",
-      "alone": "Hai il controllo. Solo tu vedi lo schermo."
+      "alone": "Hai il controllo. Solo tu vedi lo schermo.",
+      "takenOver": "Ora {{person}} ha il controllo del computer di {{agent}}"
     },
     "popOut": "Apri in una finestra",
     "backToApp": "Torna all'app",
@@ -27929,6 +27937,7 @@
       "unpinName": "Sblocca {{name}}",
       "muteForAll": "Silenzia per tutti",
       "mutedForYou": "Silenziato per te",
+      "stopScreen": "Interrompi la condivisione dello schermo di {{name}}",
       "poorLink": "Connessione debole",
       "weakLink": "La connessione di {{name}} è debole",
       "cameraStuck": "Gli altri non vedono la tua fotocamera",
@@ -28001,6 +28010,7 @@
       "input": "Mi serve qualcosa da te nella chat prima di andare avanti.",
       "failed": "Non sono riuscito a finire. Chiedimelo di nuovo tra un momento.",
       "noAi": "Al momento non ho un'IA con cui lavorare, quindi non posso ancora farlo. La chat mostra cosa manca.",
+      "inTurn": "Prima finisco un'altra cosa. Faccio questo subito dopo.",
       "wait": {
         "plan": "Il mio piano ha raggiunto il limite. Lo farò appena si azzera.",
         "planAt": "Il mio piano ha raggiunto il limite. Lo farò {{when}}, quando si azzera.",

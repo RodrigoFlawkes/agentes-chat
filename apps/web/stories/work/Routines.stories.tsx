@@ -1,6 +1,8 @@
+import type { RoutineModelView } from "@agenteschat/client";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { meWithRole } from "../../test/fake-api";
+import { FAKE_BRAIN_OPTIONS } from "../../test/fakes/missions";
 import { ORG_ID, screen, storyI18n } from "../app";
 import { allowHabits, SCRIPT_RUNS, SCRIPTED, scripted } from "./routine-script";
 
@@ -60,6 +62,33 @@ async function openWeekly() {
 
 /** A row opened: its instructions and settings, with Runs beside them. */
 export const RoutineDetails: StoryObj = screen(path, { play: openWeekly });
+
+/** The models a routine can think with: its agent's first, with which one that is, then those of the agent's AI. */
+export const RoutineModelChoices: StoryObj = screen(path, {
+  prepare: (api) => {
+    const { list, model } = api.routines;
+    api.routines.list = async (orgId) =>
+      (await list(orgId)).map((r) => ({ ...r, brain: { kind: "claude_code", machineName: null } }));
+    api.routines.model = async (orgId, id) => ({ ...(await model(orgId, id)), ...onClaudeCode });
+  },
+  play: async (context) => {
+    const { t } = storyI18n(context);
+    await openWeekly();
+    const field = await page().findByRole("combobox", { name: t("routines.panel.model") });
+    await waitFor(() => expect(field).toBeEnabled());
+    await userEvent.click(field);
+    await expect(await page().findByRole("option", { name: "Haiku" })).toBeVisible();
+  },
+});
+
+/** An agent on a Claude account of a computer: what its list holds. */
+const onClaudeCode: RoutineModelView = {
+  brain: "claude_code",
+  agentModel: null,
+  options: FAKE_BRAIN_OPTIONS.filter((o) => o.kind === "claude_code"),
+  provider: null,
+  endpointKey: null,
+};
 
 export const LongRoutineDetails: StoryObj = screen(path, {
   state: (s) => {

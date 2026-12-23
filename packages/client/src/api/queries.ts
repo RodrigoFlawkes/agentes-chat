@@ -7449,6 +7449,16 @@ export const useRoutineScript = (orgId: string, id: string, enabled = true) => {
   });
 };
 
+/** What a routine may think with (ADR 0331), for who may change it. */
+export const useRoutineModel = (orgId: string, id: string, enabled = true) => {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.routineModel(orgId, id),
+    queryFn: () => api.routines.model(orgId, id),
+    enabled,
+  });
+};
+
 /** `POST …/routines/parse-rule`: a phrase → rule (fills the picker). */
 export const useRuleParse = (orgId: string, phrase: string, enabled: boolean, timezone?: string) => {
   const api = useApi();

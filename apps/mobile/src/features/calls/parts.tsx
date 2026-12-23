@@ -246,7 +246,7 @@ export function CallTile({
         {chip ? (
           <View style={styles.chip}>
             {controlledBy ? (
-              <Icon name="person" size={16} color={colors.muted} />
+              <Face who={{ type: "person", id: controlledBy }} size={16} live={false} />
             ) : tile.atWork ? (
               <InkOrbit size={12} />
             ) : tile.chip === "sharing" ? (

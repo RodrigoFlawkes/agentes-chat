@@ -2659,6 +2659,38 @@
       }
     },
     /**
+     * A call's stage holds still. A small tile in its strip has a height of its own: WebKit, which this check can't run,
+     * keeps the grid's height on one sized by `aspect-ratio`. The captions have about five lines' room from their first
+     * one, unless the person dragged them (`--captions-h`), so what is over them never moves as they fill. On the film,
+     * where nobody scrolls, no caption is cut by its box's top. A long name gives way to the mark of who is in control.
+     */
+    callstill(out) {
+      for (const tile of document.querySelectorAll(".call-stage__strip > .call-tile-slot")) {
+        if (seen(tile) && style(tile).aspectRatio !== "auto")
+          out.push({ rule: "callstill", node: tile, el: sig(tile), box: sig(tile.parentElement) });
+      }
+      for (const chip of document.querySelectorAll(".ac-call-tile__foot > .ac-call-tile__chip[data-control]")) {
+        const mark = chip.firstElementChild;
+        if (!mark || !seen(mark)) continue;
+        const px = mark.getBoundingClientRect().right - chip.getBoundingClientRect().right;
+        if (px > 1) out.push({ rule: "callstill", node: chip, el: sig(chip), px: +px.toFixed(1) });
+      }
+      for (const box of document.querySelectorAll(".call-stage .call-captions")) {
+        if (!seen(box)) continue;
+        const b = box.getBoundingClientRect();
+        const stage = box.closest(".call-stage").clientHeight;
+        if (!style(box).getPropertyValue("--captions-h") && stage >= 480 && b.height < 110)
+          out.push({ rule: "callstill", node: box, el: sig(box), px: +b.height.toFixed(1) });
+        if (!box.closest(".rec-view")) continue;
+        for (const line of box.children) {
+          const r = line.getBoundingClientRect();
+          // One with no room left stands in the next column, past the box's side.
+          if (r.left < b.right - 1 && r.top < b.top - 1)
+            out.push({ rule: "callstill", node: line, el: sig(line), box: sig(box), px: +(b.top - r.top).toFixed(1) });
+        }
+      }
+    },
+    /**
      * What opens in a side pane (the side panel, an aside, a split's column) takes the pane's width: a box in it that
      * holds the view's cards, sections or lists sets no px max-width, whether or not it binds at this width. The pane
      * sizes its view: a split's column grows with the window, so a page's reading width that fits it at 1280 leaves the

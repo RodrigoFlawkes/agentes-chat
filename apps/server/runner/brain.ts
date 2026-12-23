@@ -2919,24 +2919,24 @@ export class BrainManager {
     const allowed = (dir: string) => [at.ctx.folder, ...(at.ctx.grants ?? [])].some((root) => isInside(root, dir));
     const moves = !req.cwd && !ctx.delegated && req.permissions?.mode !== "chat";
     if (moves && last && allowed(last) && existsSync(last)) at.cwd = last;
-    const warmTurn = { ...req, runId: "warm", system, conversation: "", prompt: "", mcp: { token: "" } };
+    const turn: BrainTurnRequest = {
+      ...req,
+      voice: undefined,
+      runId: "warm",
+      system,
+      conversation: "",
+      prompt: "",
+      mcp: { token: "" },
+    };
     const adopted = this.adoptReady(
       ctx.agent.id,
       at.session,
-      this.signature(at.cwd, warmTurn, at.ctx),
+      this.signature(at.cwd, turn, at.ctx),
       undefined,
-      () => !this.resumeFor(at.cwd, at.session, warmTurn, at.ctx),
+      () => !this.resumeFor(at.cwd, at.session, turn, at.ctx),
     );
     if (adopted) return { open: true, started: false };
     return this.queue(brainKey(ctx.agent.id, at.session), async (key) => {
-      const turn: BrainTurnRequest = {
-        ...req,
-        runId: "warm",
-        system,
-        conversation: "",
-        prompt: "",
-        mcp: { token: "" },
-      };
       const sig = this.signature(at.cwd, turn, at.ctx);
       const open = this.live.get(key);
       // An earlier warm's guess (the server warms at once, then again with the model its run chose): the turn would

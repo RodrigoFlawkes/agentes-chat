@@ -4735,7 +4735,8 @@
       "schedule": "het schema",
       "active": "de status",
       "access": "wat hij zelf mag doen",
-      "report": "wanneer hij post"
+      "report": "wanneer hij post",
+      "model": "het model"
     },
     "someFields": "enkele velden",
     "someone": "iemand",
@@ -9975,7 +9976,12 @@
         "always": "Ook als er niets nieuws is",
         "when_new": "Stil als er niets nieuws is"
       },
-      "ownActions": "Doet zelf"
+      "ownActions": "Doet zelf",
+      "model": "Model"
+    },
+    "model": {
+      "agents": "Hetzelfde als {{name}}",
+      "hint": "Alleen de uitvoeringen van deze routine gebruiken het. Een lichter model verbruikt minder en is genoeg voor eenvoudige controles."
     },
     "ownActions": {
       "hint": "Elke run doet dit in je gekoppelde apps zonder te vragen, en ook andere gewone wijzigingen. Andere verzendingen, verwijderingen, betalingen en uitnodigingen vragen eerst een persoon om goedkeuring. Vraagt de agent altijd, dan vraagt alles om goedkeuring. Vraagt hij nooit, dan vraagt niets erom.",
@@ -27147,6 +27153,7 @@
     "invitePeople": "Mensen",
     "inviteAgents": "Agents",
     "inviteJoins": "Nog niet in dit kanaal",
+    "inviteIn": "Al in het gesprek",
     "ringing": "Gaat over",
     "inProgress": "Gesprek bezig",
     "nobody": "Niemand zit in het gesprek",
@@ -27221,7 +27228,8 @@
     "raiseHand": "Hand opsteken",
     "control": {
       "shared": "Jij hebt de controle. Iedereen in het gesprek ziet dit scherm.",
-      "alone": "Jij hebt de controle. Alleen jij ziet dit scherm."
+      "alone": "Jij hebt de controle. Alleen jij ziet dit scherm.",
+      "takenOver": "{{person}} heeft nu de controle over de computer van {{agent}}"
     },
     "popOut": "In eigen venster openen",
     "backToApp": "Terug naar de app",
@@ -27243,6 +27251,7 @@
       "unpinName": "{{name}} losmaken",
       "muteForAll": "Dempen voor iedereen",
       "mutedForYou": "Gedempt voor jou",
+      "stopScreen": "Scherm van {{name}} niet meer delen",
       "poorLink": "Zwakke verbinding",
       "weakLink": "De verbinding van {{name}} is zwak",
       "cameraStuck": "Anderen zien je camera niet",
@@ -27315,6 +27324,7 @@
       "input": "Ik heb iets van je nodig in de chat voordat ik verder ga.",
       "failed": "Dat lukte me niet. Vraag het me zo nog een keer.",
       "noAi": "Ik heb nu geen AI om mee te werken, dus dit kan nog niet. De chat laat zien wat er ontbreekt.",
+      "inTurn": "Ik maak eerst iets anders af. Dit doe ik meteen daarna.",
       "wait": {
         "plan": "Mijn abonnement heeft de limiet bereikt. Ik doe dit zodra de limiet reset.",
         "planAt": "Mijn abonnement heeft de limiet bereikt. Ik doe dit {{when}}, als de limiet is gereset.",

@@ -705,6 +705,7 @@ export function buildEngine(o: EngineOptions) {
         mail: adapters.mail,
         hooks: hookConfig(config),
         connectors: connectorDeps,
+        ai: { gateway, machines: machineHub },
       }),
       createWikiToolSource({ pubsub: adapters.pubsub, search: context }),
       createContextToolSource(context),

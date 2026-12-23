@@ -22,6 +22,7 @@ import { callControls } from "./control";
 import { openCallRecap } from "./recap";
 import { liveRecordingOf, type RecordingDeps, stopCallRecording } from "./recordings";
 import {
+  type CallAgentAi,
   type CallEndReason,
   type CallJoin,
   type CallKind,
@@ -184,6 +185,7 @@ export async function callView(db: Executor, call: CallRow, channelKind?: string
               office: offices.get(p.agentId ?? "") ?? null,
               screenAsked: p.screenBy === "ask",
               controlledBy: controls.get(p.agentId ?? "") ?? null,
+              ai: p.ai as CallAgentAi | null,
             }
           : {}),
         micOn: p.micOn,

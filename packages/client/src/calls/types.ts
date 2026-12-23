@@ -3,6 +3,7 @@
  * `call.*` events. The media itself goes to the media server named in a join answer, never through core.
  */
 
+import type { AiStatus } from "../api/types";
 import type { CallMarks } from "../lib/call-room";
 import type { CallAgentActivity } from "../lib/call-store";
 
@@ -12,6 +13,23 @@ export type CallParticipantKind = "person" | "agent";
 export type CallParticipantState = "ringing" | "joining" | "in" | "left" | "declined" | "missed";
 /** `capped`: the workspace's voice time for the month is used up; the agent still listens and answers in chat. */
 export type CallVoice = "on" | "capped";
+
+/**
+ * Why an agent's AI can't answer in a call now. `not_yours`: its plan doesn't answer that person; `getting_ready`: its
+ * computer is coming back; `offline`: its computer is off; `failing`: it gave no answer.
+ */
+export type CallAiCode = "no_ai" | "limit" | "budget" | "not_yours" | "getting_ready" | "offline" | "failing";
+
+export interface CallAgentAi {
+  code: CallAiCode;
+  /** The cause in more detail. */
+  reason?: AiStatus["agents"][number]["reason"];
+  /** When a limit ends (ISO). */
+  resetsAt?: string;
+  /** The only user ids it can't answer: they alone see it. Absent: everyone. */
+  people?: string[];
+}
+
 /** How much an agent's face reacts in a call. */
 export type CallLook = "calm" | "natural" | "expressive";
 export const CALL_LOOKS: readonly CallLook[] = ["calm", "natural", "expressive"];
@@ -44,6 +62,8 @@ export interface CallParticipant extends CallMediaState {
   screenAsked?: boolean;
   /** Agents only: the person in control of its computer from this call (null: nobody). Absent from an older server. */
   controlledBy?: string | null;
+  /** Agents only: why its AI can't answer now (null: it can). Absent from an older server. */
+  ai?: CallAgentAi | null;
 }
 
 /** An agent's live file on the call's stage: everyone in the call sees it there, following the agent. */

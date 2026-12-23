@@ -1,7 +1,7 @@
 import { type VoiceService, VoiceServiceError, type VoiceWord } from "@agenteschat/adapters";
-import { and, type Database, type Executor, eq, inArray, isNull, ne, schema, sql } from "@agenteschat/db";
+import { and, type Database, type Executor, eq, isNull, ne, schema } from "@agenteschat/db";
 import { getAgentCached } from "../agents";
-import { agentUsesScreen, browserOnDesktop, openHandoffOn } from "../browser/handoff";
+import { agentUsesScreen, browserOnDesktop, endCallControls, openHandoffOn } from "../browser/handoff";
 import { runBrowserProfile } from "../browser/profiles";
 import { agentBrowserPage, openAgentBrowser } from "../browser/tools";
 import { caches } from "../cache";
@@ -14,19 +14,22 @@ import { machineScope, type RunRef, screenPersonOf, toolMachineId } from "../rig
 import { REQUEST_PERMISSION_TOOL } from "../tools/permission";
 import type { ToolContext, ToolDefinition, ToolOutput, ToolSource } from "../tools/types";
 import { untrustedBlock } from "../untrusted";
-import { inviteByName } from "./bridge";
+import { callAskBehind, otherWork } from "./asked";
+import { type CallsEngine, inviteByName } from "./bridge";
 import {
   CALL_SCREEN_OFF_JOB,
   type CallsDeps,
+  callFor,
+  callView,
   outsideMeetingOf,
   publishCall,
   screenStopped,
   setScreenBy,
 } from "./calls";
-import { callControls } from "./control";
+import { callControls, requireInCallWith } from "./control";
 import { callChannel, callTranscript, markedLine } from "./recap";
 
-const { agents, agentRuns, calls, callParticipants, messages } = schema;
+const { agents, agentRuns, calls, callParticipants } = schema;
 
 export const READ_CALL_TRANSCRIPT_TOOL = "read_call_transcript";
 
@@ -66,24 +69,13 @@ export function callTranscriptTool(readable: (ctx: ToolContext) => Promise<{ cha
  */
 export const SCREEN_KEPT_MS = 60_000;
 
-/** The live call a run works for (its trigger is a `call_ask` notice to its own agent, still in the call), or null. */
+/** The live call a run works for (`callAskBehind`), the agent still in it, or null. */
 export const callOfRun = async (db: Executor, run: Parameters<typeof askedCallOf>[1]) =>
   (await askedCallOf(db, run))?.id ?? null;
 
 async function askedCallOf(db: Executor, run: { orgId: string; agentId: string; triggerMessageId: string }) {
-  const ask = await caches.callAsks.getOrLoad(`${run.orgId}:${run.triggerMessageId}`, async () => {
-    const [m] = await db
-      .select({
-        agentId: messages.authorAgentId,
-        kind: sql<string | null>`${messages.meta}->'notice'->>'kind'`,
-        callId: sql<string | null>`${messages.meta}->'notice'->'refs'->>'callId'`,
-      })
-      .from(messages)
-      .where(and(eq(messages.id, run.triggerMessageId), eq(messages.orgId, run.orgId)));
-    return m?.kind === "call_ask" && m.agentId && m.callId ? { callId: m.callId, agentId: m.agentId } : null;
-  });
-  if (ask?.agentId !== run.agentId) return null;
-  return liveCallOf(db, run.orgId, run.agentId, { id: ask.callId });
+  const ask = await callAskBehind(db, run);
+  return ask && liveCallOf(db, run.orgId, run.agentId, { id: ask.callId });
 }
 
 /** The live call (by id, in a conversation, or any) the agent is in now. */
@@ -316,34 +308,6 @@ export async function callScreenInUse(
   if (await screenStopped(ctx.db, live.id, ctx.agentId)) await voice.shareAgent(ctx.orgId, live.id, ctx.agentId, false);
 }
 
-/** The runs an ask out loud in this call started, for a `where` over `agent_runs`. */
-export const askedIn = (orgId: string, callId: string) =>
-  sql`exists (select 1 from ${messages} m where m.id = ${agentRuns.triggerMessageId} and m.org_id = ${orgId}::uuid
-    and m.meta->'notice'->>'kind' = 'call_ask' and m.meta->'notice'->'refs'->>'callId' = ${callId})`;
-
-/** Whether the agent has another run at work in the conversation; with `callId`, one asked for in that call. */
-export async function otherWork(
-  db: Executor,
-  run: { orgId: string; agentId: string; channelId: string; runId: string },
-  callId?: string,
-): Promise<boolean> {
-  const [busy] = await db
-    .select({ id: agentRuns.id })
-    .from(agentRuns)
-    .where(
-      and(
-        eq(agentRuns.orgId, run.orgId),
-        eq(agentRuns.agentId, run.agentId),
-        eq(agentRuns.channelId, run.channelId),
-        ne(agentRuns.id, run.runId),
-        inArray(agentRuns.status, ["queued", "running"]),
-        callId ? askedIn(run.orgId, callId) : undefined,
-      ),
-    )
-    .limit(1);
-  return busy !== undefined;
-}
-
 /**
  * The `call.screen_off` job, `SCREEN_KEPT_MS` after an agent's work for the call ended or began to wait: the screen that
  * work opened leaves its tile, unless work of its in that conversation runs (that one's end turns it off). One someone
@@ -364,6 +328,29 @@ export async function callScreenIdle(
   if (await otherWork(deps.db, { ...input, channelId: live.channelId })) return;
   await deps.voice.shareAgent(input.orgId, input.callId, input.agentId, false);
   await setScreenBy(deps.db, input.callId, input.agentId, null);
+}
+
+/**
+ * Anyone in the call takes an agent's screen off its tile, for everyone; it stays off until someone asks to see it
+ * again. Nothing here asks its computer, so one that froze is no obstacle. Who had control of it there no longer has a
+ * screen to do it on: it is handed back. What an outside meeting was shown goes with it.
+ */
+export async function stopAgentScreen(
+  deps: CallsEngine,
+  userId: string,
+  orgId: string,
+  callId: string,
+  agentId: string,
+) {
+  const { call, channel } = await callFor(deps, userId, orgId, callId);
+  await requireInCallWith(deps.db, { orgId, callId: call.id, userId, agentId });
+  await setScreenBy(deps.db, call.id, agentId, "stopped");
+  await endCallControls(deps, call.id, { agentId }).catch(() => {});
+  await deps.voice.shareAgent(orgId, call.id, agentId, false);
+  // Here and not at the top: it loads this file.
+  const { toldToHide } = await import("./meetings");
+  await toldToHide(deps, { callId: call.id, identity: `a:${agentId}` });
+  return callView(deps.db, call, channel.kind);
 }
 
 /** Queued once a run's work for the call is over, or waits (`wait`: which one): its screen goes off a moment later. */

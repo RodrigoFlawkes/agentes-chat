@@ -1,8 +1,9 @@
 import { useChannelMembers, useChannels, useStageLinger } from "@agenteschat/client";
 import { captionWaiting } from "@agenteschat/client/lib/call-faces";
 import { fitSquares, raisedHands, screenOrder } from "@agenteschat/client/lib/call-grid";
-import { callInvitees } from "@agenteschat/client/lib/call-invite";
+import { callInvitees, type InviteBusy } from "@agenteschat/client/lib/call-invite";
 import { RING_EVERY_MS } from "@agenteschat/client/lib/call-sounds";
+import { captionsFollow } from "@agenteschat/client/lib/call-store";
 import { errorText } from "@agenteschat/client/lib/errors";
 import { can } from "@agenteschat/client/lib/permissions";
 import { isRightHand } from "@agenteschat/client/lib/right-hand";
@@ -41,12 +42,11 @@ import {
   callClock,
   callDropOf,
   callerOf,
-  captionsFollow,
   identityOf,
   inCall,
-  mainScreen,
   officeViewsOf,
   ringsHere,
+  stageScreens,
   stageTiles,
   type Tile,
   type TileAction,
@@ -372,10 +372,20 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
     const still = (who: string) => tiles.some((x) => x.identity === who && x.screen);
     setUnseen((was) => (was.every(still) ? was : was.filter(still)));
   }, [tiles]);
-  const screen = mainScreen(
+  /** The agents' screens whose picture is up here (one that drops keeps its place while it comes back). */
+  const [live, setLive] = useState<readonly string[]>([]);
+  const { main: screen, opening } = stageScreens(
     sharers.current.filter((who) => !unseen.includes(who)),
     tiles,
+    live,
   );
+  const screens = work ? [] : [screen, opening].filter((x) => x !== null);
+  // One no longer drawn here opens anew the next time.
+  const drawn = screens.map((x) => x.identity).join(" ");
+  useEffect(() => {
+    const still = (who: string) => drawn.split(" ").includes(who);
+    setLive((was) => (was.every(still) ? was : was.filter(still)));
+  }, [drawn]);
   // The tiles as big as the stage allows, six at most: a "+N" tile stands for the rest.
   const { shown, more } = useMemo(() => stageTiles(tiles), [tiles]);
   const tileWidth = box.width > 0 ? fitSquares(box, shown.length + (more.length ? 1 : 0), SPACE[2]).width : 0;
@@ -404,7 +414,8 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
 
   const openChat = () => router.push(`/chat/${session.channelId}?end=1`);
   // As the web's dialog: the conversation's people, then the agents, under one search; a person rings on every device
-  // of theirs, an agent joins. No empty sheet when everyone is here.
+  // of theirs, an agent joins. Who is in the call already, or on their way, comes last, off, with why: left out, they
+  // would read as missing.
   const invite = async () => {
     const choices = callInvitees({
       me: meId,
@@ -413,6 +424,23 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
       members: members.data,
       mayAdd: channel?.can?.manage === true,
       participants: call?.participants ?? [],
+      present: new Set(
+        session.members.flatMap((m) => {
+          const who = identityOf(m.identity);
+          return who?.kind === "agent" ? [who.id] : [];
+        }),
+      ),
+    });
+    const off = (busy: InviteBusy, name: string) => ({
+      sub:
+        busy === "ringing"
+          ? t("call.ringing")
+          : busy === "joining"
+            ? t("call.joiningSoon", { name })
+            : t("call.inviteIn"),
+      subLines: 0,
+      section: t("call.page.inCall"),
+      disabled: true,
     });
     const options = [
       ...choices.people.map((p) => ({
@@ -428,6 +456,18 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
         ...(a.role.trim() ? { sub: a.role.trim() } : {}),
         leading: { kind: "agent" as const, agentId: a.id },
         section: t("call.inviteAgents"),
+      })),
+      ...choices.here.people.map((p) => ({
+        key: `person:${p.userId}`,
+        label: p.name,
+        leading: { kind: "person" as const, userId: p.userId },
+        ...off(p.busy, p.name),
+      })),
+      ...choices.here.agents.map((a) => ({
+        key: `agent:${a.id}`,
+        label: a.name,
+        leading: { kind: "agent" as const, agentId: a.id },
+        ...off(a.busy, a.name),
       })),
     ];
     if (options.length === 0) {
@@ -468,6 +508,12 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
         label: t(tile.agentCamera ? "call.cameraOffFor" : "call.cameraOnFor", { name }),
         icon: tile.agentCamera ? "videoOff" : "video",
         onPress: () => void setAgentCamera(tile.id, !tile.agentCamera),
+      },
+      // Whatever its computer is doing, one that froze too: the screen leaves the call, not the computer.
+      screen: {
+        label: t("call.tile.stopScreen", { name }),
+        icon: "laptop",
+        onPress: () => void calls.stopAgentScreen(orgId, session.callId, tile.id).catch(failed),
       },
       mute: {
         label: t("call.tile.muteForAll"),
@@ -695,20 +741,22 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
             />
           ) : null,
         )}
-        {work || screen ? (
-          // Live work or a shared screen on top, the people in a strip under it.
-          <>
-            {work ? (
-              <CallWorkView work={work} />
-            ) : screen ? (
-              <SharedScreen
-                key={screen.identity}
-                tile={screen}
-                viewer={session.me}
-                onWatch={watch}
-                onGone={() => setUnseen((was) => [...was, screen.identity])}
-              />
-            ) : null}
+        <View style={styles.main}>
+          {screens.map((x) => (
+            // In one place whether it opens or shows, so its picture isn't lost on the way.
+            <SharedScreen
+              key={x.identity}
+              tile={x}
+              viewer={session.me}
+              opening={x === opening}
+              onWatch={watch}
+              onLive={() => setLive((was) => (was.includes(x.identity) ? was : [...was, x.identity]))}
+              onGone={() => setUnseen((was) => [...was, x.identity])}
+            />
+          ))}
+          {work ? <CallWorkView work={work} /> : null}
+          {work || screen ? (
+            // The people in a strip under live work or a shared screen.
             <ScrollView
               horizontal
               style={styles.strip}
@@ -718,39 +766,40 @@ function Stage({ session, call }: { session: CallSession; call: CallView | undef
             >
               {tiles.map((tile) => tileOf(tile, STRIP_TILE))}
             </ScrollView>
-          </>
-        ) : (
-          <ScrollView
-            style={styles.grid}
-            contentContainerStyle={styles.gridInner}
-            onLayout={(e) =>
-              setBox({
-                width: Math.round(e.nativeEvent.layout.width),
-                height: Math.round(e.nativeEvent.layout.height),
-              })
-            }
-            showsVerticalScrollIndicator={false}
-          >
-            {tileWidth > 0 ? shown.map((tile) => tileOf(tile, tileWidth)) : null}
-            {tileWidth > 0 && more.length > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("call.page.more", { count: more.length })}
-                onPress={() => void people()}
-                style={[styles.moreTile, { width: tileWidth, height: tileWidth, backgroundColor: colors.raised }]}
-              >
-                <View style={styles.moreFaces}>
-                  {more.slice(0, 3).map((x) => (
-                    <Face key={x.identity} who={{ type: x.kind, id: x.id }} size={MORE_FACE} live={false} />
-                  ))}
-                </View>
-                <Text variant="title">+{more.length}</Text>
-              </Pressable>
-            ) : null}
-          </ScrollView>
-        )}
+          ) : (
+            <ScrollView
+              style={styles.grid}
+              contentContainerStyle={styles.gridInner}
+              onLayout={(e) =>
+                setBox({
+                  width: Math.round(e.nativeEvent.layout.width),
+                  height: Math.round(e.nativeEvent.layout.height),
+                })
+              }
+              showsVerticalScrollIndicator={false}
+            >
+              {tileWidth > 0 ? shown.map((tile) => tileOf(tile, tileWidth)) : null}
+              {tileWidth > 0 && more.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("call.page.more", { count: more.length })}
+                  onPress={() => void people()}
+                  style={[styles.moreTile, { width: tileWidth, height: tileWidth, backgroundColor: colors.raised }]}
+                >
+                  <View style={styles.moreFaces}>
+                    {more.slice(0, 3).map((x) => (
+                      <Face key={x.identity} who={{ type: x.kind, id: x.id }} size={MORE_FACE} live={false} />
+                    ))}
+                  </View>
+                  <Text variant="title">+{more.length}</Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+          )}
+        </View>
         {captionsShown ? (
-          // About four lines, the newest at the bottom; it follows the newest unless the person scrolled up to read.
+          // About four lines from its first one, so the stage never moves as it fills, the newest at the bottom. It
+          // follows the newest unless the person scrolled up to read.
           <ScrollView
             ref={captionBox}
             style={[styles.captions, { backgroundColor: colors.raised }]}
@@ -879,6 +928,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: SPACE[2] },
   title: { flex: 1, minWidth: 0 },
   subline: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: SPACE[3] },
+  main: { flex: 1, minHeight: 0, gap: SPACE[3] },
   grid: { flex: 1 },
   gridInner: {
     flexGrow: 1,
@@ -892,8 +942,8 @@ const styles = StyleSheet.create({
   moreFaces: { flexDirection: "row", gap: SPACE[1] },
   strip: { flexGrow: 0 },
   stripInner: { flexDirection: "row", gap: SPACE[2] },
-  captions: { flexGrow: 0, maxHeight: SPACE[8] * 4, borderRadius: SPACE[3] },
-  captionsInner: { padding: SPACE[3], gap: SPACE[2] },
+  captions: { flexGrow: 0, height: SPACE[8] * 4, borderRadius: SPACE[3] },
+  captionsInner: { flexGrow: 1, justifyContent: "flex-end", padding: SPACE[3], gap: SPACE[2] },
   captionLine: { flexDirection: "row", alignItems: "flex-start", gap: SPACE[2] },
   captionWords: { flex: 1, minWidth: 0 },
   captionName: { fontWeight: weights.semibold },

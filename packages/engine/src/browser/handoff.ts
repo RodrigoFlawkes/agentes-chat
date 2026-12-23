@@ -19,13 +19,14 @@ import {
   isNull,
   lt,
   lte,
+  or,
   schema,
   sql,
 } from "@agenteschat/db";
 import { getAgentCached, workspaceHomeId } from "../agents";
 import { agentOwnerIds, OWNER_COLUMNS, ownsAgent } from "../audience";
 import { recordAudit } from "../audit";
-import { callControlChanged, requireControlFromCall } from "../calls/control";
+import { callControlChanged, requireInCallWith } from "../calls/control";
 import { isChannelMember } from "../channels";
 import { answersAgentsOnly } from "../consultations";
 import { openPersonAgentDm } from "../dms";
@@ -1333,7 +1334,9 @@ async function settle(deps: HandoffDeps, row: BrowserHandoffRow, answeredBy?: st
 /**
  * A person takes control of an asked handoff (opens the live view and starts
  * driving). Idempotent for the person already in control; another person in
- * control → `ConflictError`. `callId`: checked by `startTakeover`.
+ * control → `ConflictError`, unless it is taken `from` them: a control taken from this same call, by someone who may
+ * take it anyway. It stays one handoff, in one person's hands at a time: whoever waits on it goes on waiting, and a
+ * person who isn't the one named any more keeps nobody else from it. `callId` and `from`: checked by `startTakeover`.
  */
 export async function claimHandoff(
   deps: HandoffDeps,
@@ -1341,6 +1344,7 @@ export async function claimHandoff(
   orgId: string,
   handoffId: string,
   callId: string | null = null,
+  from: string | null = null,
 ) {
   const current = await loadHandoff(deps.db, orgId, handoffId);
   await requireBrowserControl(deps.db, actorId, orgId, current.agentId, current, current.screen);
@@ -1361,7 +1365,16 @@ export async function claimHandoff(
     .where(
       and(
         eq(browserHandoffs.id, handoffId),
-        sql`(${browserHandoffs.status} = 'pending' or (${browserHandoffs.status} = 'active' and ${browserHandoffs.controllerUserId} is null))`,
+        or(
+          sql`(${browserHandoffs.status} = 'pending' or (${browserHandoffs.status} = 'active' and ${browserHandoffs.controllerUserId} is null))`,
+          callId && from
+            ? and(
+                eq(browserHandoffs.status, "active"),
+                eq(browserHandoffs.controllerUserId, from),
+                eq(browserHandoffs.callId, callId),
+              )
+            : undefined,
+        ),
         sql`${browserHandoffs.expiresAt} > now()`,
       ),
     )
@@ -1532,7 +1545,8 @@ export async function withdrawHandoff(
  * conversation. A run that already ended binds nothing (the next run that
  * needs the screen waits on it).
  * `callId`: a desktop taken from that live call, which the people in it who may watch it go on watching. A person's
- * own seat of the right hand is a screen nobody else has, so it stays private.
+ * own seat of the right hand is a screen nobody else has, so it stays private. `from`: whoever has that control in the
+ * call now, for it to change hands from them; without it, or once it is someone else's, they keep it (`ConflictError`).
  */
 export async function startTakeover(
   deps: HandoffDeps,
@@ -1544,12 +1558,13 @@ export async function startTakeover(
   /** The right hand's shared seat is taken, not the actor's own: for whoever may drive an agent's computer. */
   shared = false,
   callId: string | null = null,
+  from: string | null = null,
 ) {
   if (callId && screen !== "desktop") throw new ValidationError("Only a desktop is taken from a call");
   await requireBrowserControl(deps.db, actorId, orgId, agentId, undefined, screen, shared);
   await requireAgentBrowserSwitch(deps.db, orgId, agentId, screen);
   await SCREENS[screen].mayControl?.(deps.db, actorId, orgId, agentId, shared);
-  if (callId) await requireControlFromCall(deps.db, { orgId, callId, userId: actorId, agentId });
+  if (callId) await requireInCallWith(deps.db, { orgId, callId, userId: actorId, agentId });
   let boundRun: string | null = null;
   if (runId) {
     const [run] = await deps.db
@@ -1570,7 +1585,7 @@ export async function startTakeover(
   const inCall = seatUserOf(seat) ? null : callId;
   // The call shows one window: help the agent asked for in its browser there is given on the shared screen too.
   const open = await (callId ? openHandoffOn : openHandoffOf)(deps.db, orgId, agentId, screen, seat);
-  if (open) return claimHandoff(deps, actorId, orgId, open.id, inCall);
+  if (open) return claimHandoff(deps, actorId, orgId, open.id, inCall, from);
   const machineId = await browserMachineOf(deps.db, orgId, agentId, screen, seat);
   if (!machineId) throw new ValidationError("This agent has no computer");
   const now = Date.now();

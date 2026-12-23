@@ -19,9 +19,11 @@ import {
   useDms,
   useMachineOutages,
   useMailAccounts,
+  useModels,
   useRoutineAction,
   useRoutineHook,
   useRoutineHookAction,
+  useRoutineModel,
   useRoutineRunCalls,
   useRoutineRuns,
   useRoutines,
@@ -48,7 +50,15 @@ import {
 } from "@agenteschat/client/lib/format";
 import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import { can } from "@agenteschat/client/lib/permissions";
+import { providerLabel } from "@agenteschat/client/lib/providers";
 import { githubFilterOf, isGitHubPrEvent, sameGitHubFilter } from "@agenteschat/client/lib/routine-github";
+import {
+  AGENTS_MODEL,
+  pickedRoutineModel,
+  routineModelRows,
+  routineModelSeen,
+  routineModelText,
+} from "@agenteschat/client/lib/routine-model";
 import { useRoutineSchedule } from "@agenteschat/client/lib/routine-schedule";
 import {
   blankLeft,
@@ -2125,6 +2135,7 @@ function RoutineFields({
           </span>
         </Field>
       )}
+      {routineModelSeen(r) && <RoutineModelField routine={r} saving={action.isPending} onPick={update} />}
       {runsOn && (
         <span className="routine-fields__computer ac-iconline">
           <Icon name="computer" size={16} />
@@ -2145,6 +2156,54 @@ function RoutineFields({
       )}
       {edits && scheduling && <RoutineDialog open routine={r} onSaved={onSaved} onClose={() => setScheduling(false)} />}
     </fieldset>
+  );
+}
+
+/** The model its runs think with (ADR 0331), a widget's routine's too: its agent's, or one its agent's AI offers. */
+function RoutineModelField({
+  routine: r,
+  saving,
+  onPick,
+}: {
+  routine: Routine;
+  saving: boolean;
+  onPick: (patch: RoutinePatch) => void;
+}) {
+  const { t } = useTranslation();
+  const { org } = useOrg();
+  const agent = useActors().name({ type: "agent", id: r.agentId });
+  const offered = useRoutineModel(org.id, r.id, r.canManage);
+  const catalog = useModels();
+  const label = t("routines.panel.model");
+  const rows = routineModelRows(t, r, agent, offered.data, catalog.data?.models ?? []);
+  const value = rows.find((m) => m.checked)?.value ?? AGENTS_MODEL;
+  return (
+    <Field
+      label={label}
+      group={!r.canManage}
+      hint={{ name: t("common.about", { label }), text: t("routines.model.hint") }}
+    >
+      {r.canManage ? (
+        <Select
+          wrap
+          aria-label={label}
+          value={value}
+          disabled={saving || !offered.data}
+          onValueChange={(v) => {
+            if (v !== value) onPick({ model: pickedRoutineModel(v) });
+          }}
+          // One line each, by maker, as where an agent's model is picked; its agent's says which one that is.
+          options={rows.map((m) => ({
+            value: m.value,
+            label: m.label,
+            ...(m.value === AGENTS_MODEL ? { description: m.sub } : {}),
+            ...(m.maker ? { group: providerLabel(m.maker) } : {}),
+          }))}
+        />
+      ) : (
+        <span>{routineModelText(t, r, agent)}</span>
+      )}
+    </Field>
   );
 }
 

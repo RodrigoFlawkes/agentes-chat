@@ -332,7 +332,8 @@ test("a spoken answer sees the screen a person shares, as a look's result after 
   expect(answer?.content).toEqual([{ type: "text", text: "Hi!" }]);
   expect(words?.content).toEqual([
     { type: "text", text: "Owner: can you see my screen?", cache: true },
-    { type: "text", text: expect.stringMatching(/^# Now\n/) },
+    // What the tests before wrote in the call's chat comes first.
+    { type: "text", text: expect.stringMatching(/(?:^|\n\n)# Now\n/) },
   ]);
   expect(look).toEqual({
     role: "assistant",

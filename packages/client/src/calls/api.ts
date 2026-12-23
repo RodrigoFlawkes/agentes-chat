@@ -46,6 +46,8 @@ export interface CallsApi {
   removeAgent(orgId: string, callId: string, agentId: string): Promise<CallView>;
   /** Stops an agent speaking in the call for everyone (it still listens and answers in the chat), or lets it speak. */
   quietAgent(orgId: string, callId: string, agentId: string, quiet: boolean): Promise<CallView>;
+  /** Takes an agent's screen off the call for everyone, until someone asks to see it again. */
+  stopAgentScreen(orgId: string, callId: string, agentId: string): Promise<CallView>;
   /** Takes a person out of the call (owners and admins). */
   removePerson(orgId: string, callId: string, userId: string): Promise<CallView>;
   /** Turns a person's microphone off for everyone (owners and admins); they turn it back on themselves. */
@@ -109,6 +111,8 @@ export function createCallsApi(request: Requester, options: { base?: string } = 
       request<CallView>(`${call(orgId, callId)}/agents/${enc(agentId)}`, { method: "DELETE" }),
     quietAgent: (orgId, callId, agentId, quiet) =>
       request<CallView>(`${call(orgId, callId)}/agents/${enc(agentId)}/quiet`, { json: { quiet } }),
+    stopAgentScreen: (orgId, callId, agentId) =>
+      request<CallView>(`${call(orgId, callId)}/agents/${enc(agentId)}/screen`, { method: "DELETE" }),
     removePerson: (orgId, callId, userId) =>
       request<CallView>(`${call(orgId, callId)}/people/${enc(userId)}`, { method: "DELETE" }),
     mutePerson: (orgId, callId, userId) =>

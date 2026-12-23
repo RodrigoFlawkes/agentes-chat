@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { setupDom } from "@agenteschat/ui/testing/dom";
 
 setupDom();
@@ -28,9 +28,45 @@ import { type FakeRoom, fakeMediaRooms, fakeVoiceCalls, fakeVolumes } from "./fa
 import { pick } from "./new-agent-flow";
 import { renderApp, screen, settle } from "./render";
 
+/** noVNC: each screen's picture comes up at once, or when the test says (`held`). */
+class FakeRfb {
+  static held: (() => void)[] | null = null;
+  readonly canvas = document.createElement("canvas");
+  constructor(el: HTMLElement) {
+    el.appendChild(this.canvas);
+  }
+  addEventListener(type: string, listener: (e: object) => void) {
+    if (type !== "connect") return;
+    if (FakeRfb.held) FakeRfb.held.push(() => listener({}));
+    else queueMicrotask(() => listener({}));
+  }
+  disconnect() {
+    this.canvas.remove();
+  }
+}
+mock.module("@novnc/novnc", () => ({ default: FakeRfb }));
+
+/** #eng open where these agents' computers can be watched. */
+const openScreens = async (state: State, agents: string[]) => {
+  const api = createFakeApi(state);
+  for (const id of agents) fakeBrowserOf.get(api)?.desktops.set(id, { available: true, reason: null, running: true });
+  const realtime = fakeSockets();
+  const createSocket: SocketFactory = (url) =>
+    url.includes("/api/desktop")
+      ? ({ addEventListener() {}, close() {}, binaryType: "blob" } as unknown as ReturnType<SocketFactory>)
+      : realtime.factory(url);
+  await renderApp(`/org/${ORG_ID}/c/${ENG_ID}`, { api, createSocket });
+  await settle(6);
+  await click(screen().getByRole("button", { name: "Entrar" }));
+  await settle(8);
+  return realtime.sockets.find((s) => s.url.includes("/api/ws")) ?? realtime.last();
+};
+const mainTile = () => stage().querySelector("[data-call-identity][data-main]")?.getAttribute("data-call-identity");
+
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  FakeRfb.held = null;
 });
 
 type State = ReturnType<typeof seedState>;
@@ -566,45 +602,43 @@ describe("calls in a conversation", () => {
     expect(stage().querySelector(".call-grid")).toBeNull();
   });
 
-  test("a screen nobody asked for never takes the main place from one asked for; the newest asked wins, and my pin over both", async () => {
-    const main = () => stage().querySelector("[data-call-identity][data-main]")?.getAttribute("data-call-identity");
-    const join = async (asked: Record<string, boolean>) => {
-      const state = withCall(seedState(), { screens: [`a:${ADA_ID}`, `a:${ATLAS_ID}`] }, [ADA_ID, ATLAS_ID]);
-      const call = state.voiceCalls?.live[0];
-      if (!call) throw new Error("no call");
-      const said = (by: Record<string, boolean>) => ({
-        ...call,
-        participants: call.participants.map((p) => (p.id in by ? { ...p, screenAsked: by[p.id] } : p)),
-      });
-      call.participants = said(asked).participants;
-      const socket = (await open(state)).sockets.last();
-      await act(async () => socket.open());
-      await click(screen().getByRole("button", { name: "Entrar" }));
-      return async (by: Record<string, boolean>) => {
-        const event = { type: "call.updated", channelId: ENG_ID, call: said(by) };
-        await act(async () => socket.push({ type: "event", channelId: ENG_ID, event }));
-        await settle(4);
+  test("a strip with more tiles than it shows fades at the edge they are past", async () => {
+    await open(withCall(seedState(), {}, [ADA_ID, ATLAS_ID]));
+    await click(screen().getByRole("button", { name: "Entrar" }));
+    await click(within(stage()).getByRole("button", { name: "Fixar Ada para mim" }));
+    const strip = stage().querySelector<HTMLElement>(".call-stage__strip") as HTMLElement;
+    Object.defineProperties(strip, { clientWidth: { value: 700 }, scrollWidth: { value: 1200 } });
+    await act(async () => void fireEvent.scroll(strip));
+    expect([strip.dataset.fadeStart, strip.dataset.fadeEnd]).toEqual(["false", "true"]);
+    strip.scrollLeft = 500;
+    await act(async () => void fireEvent.scroll(strip));
+    expect([strip.dataset.fadeStart, strip.dataset.fadeEnd]).toEqual(["true", "false"]);
+  });
+
+  test("the strip's tiles share its width, whole, down to 128 px, and only then does it scroll", async () => {
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    let width = 1000;
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => width });
+    try {
+      const tileW = async (agents: number) => {
+        const ids = [ADA_ID, ATLAS_ID, ...Array.from({ length: agents - 2 }, (_, i) => `agent-${i}`)];
+        await open(withCall(seedState(), {}, ids));
+        await click(screen().getByRole("button", { name: "Entrar" }));
+        await click(within(stage()).getByRole("button", { name: "Fixar Ada para mim" }));
+        const strip = stage().querySelector<HTMLElement>(".call-stage__strip");
+        const w = strip?.style.getPropertyValue("--strip-tile-w");
+        cleanup();
+        return w;
       };
-    };
-    // Atlas's screen came last, opened by its own work.
-    const now = await join({ [ADA_ID]: true, [ATLAS_ID]: false });
-    expect(main()).toBe(`a:${ADA_ID}`);
-    await click(within(stage()).getByRole("button", { name: "Fixar Atlas para mim" }));
-    expect(main()).toBe(`a:${ATLAS_ID}`);
-    await click(within(stage()).getByRole("button", { name: "Desafixar Atlas" }));
-    expect(main()).toBe(`a:${ADA_ID}`);
-    await now({ [ADA_ID]: true, [ATLAS_ID]: true });
-    expect(main()).toBe(`a:${ATLAS_ID}`);
-    cleanup();
-    // Ada's asked for after Atlas's, though hers was up first.
-    const then = await join({ [ADA_ID]: false, [ATLAS_ID]: true });
-    expect(main()).toBe(`a:${ATLAS_ID}`);
-    await then({ [ADA_ID]: true, [ATLAS_ID]: true });
-    expect(main()).toBe(`a:${ADA_ID}`);
-    cleanup();
-    // An older server says nothing of it: the newest, as it was.
-    await join({});
-    expect(main()).toBe(`a:${ATLAS_ID}`);
+      // Two tiles, then seven that share the width, then seven a narrow stage cannot hold: two and a bit show.
+      expect(await tileW(2)).toBe("192px");
+      expect(await tileW(7)).toBe("142px");
+      width = 700;
+      expect(await tileW(7)).toBe("140px");
+    } finally {
+      if (own) Object.defineProperty(HTMLElement.prototype, "clientWidth", own);
+      else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    }
   });
 
   test("the right hand's shared screen is the place it works in for that call: the shared one in a channel, mine in my DM with it", async () => {
@@ -760,6 +794,12 @@ describe("calls in a conversation", () => {
       const say = async (i: number) => {
         await act(async () => fakeMediaRooms.at(-1)?.caption(line(i)));
       };
+      // A nudge of the wheel: still following.
+      box.scrollTop = 480;
+      await act(async () => void fireEvent.scroll(box));
+      await scrollTo(465);
+      await say(5);
+      expect(box.scrollTop).toBe(600);
       // Two lines up.
       await scrollTo(440);
       await say(2);
@@ -1035,6 +1075,7 @@ describe("calls in a conversation", () => {
   });
 
   test("an agent sharing its screen: its camera stays while the screen opens, never a dark tile; sharing mine says agents see it", async () => {
+    FakeRfb.held = [];
     const devices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getDisplayMedia: () => {} } });
     try {
@@ -1281,8 +1322,15 @@ describe("calls in a conversation", () => {
     expect(tile?.querySelector('[aria-label="Microfone desligado"]')).toBeNull();
     await click(within(stage()).getByRole("button", { name: "Convidar" }));
     dialog = screen().getByRole("dialog", { name: "Convidar para a chamada" });
-    expect(within(dialog).queryByRole("button", { name: /João/ })).toBeNull();
-    expect(dialog.querySelector(".call-invite__group")).toBeNull();
+    // Still listed, last and off, with why.
+    const joao = within(dialog).getByRole<HTMLButtonElement>("button", { name: /João/ });
+    expect(joao.disabled).toBe(true);
+    expect(joao.textContent).toContain("Chamando");
+    expect([...dialog.querySelectorAll(".call-invite button")].at(-1)).toBe(joao);
+    expect([...dialog.querySelectorAll(".call-invite__group")].map((h) => h.textContent)).toEqual([
+      "Agentes",
+      "Na chamada",
+    ]);
   });
 
   test("invite an agent: a search over the rows, and the inviting row stays, off, with the loader after its words", async () => {
@@ -2345,5 +2393,103 @@ describe("who is in a call", () => {
   test("the call's own channel says the call", async () => {
     await open(inCalls());
     expect(screen().getAllByText("Na chamada").length).toBeGreaterThan(0);
+  });
+});
+
+// Last: a screen watched here leaves its picture for a minute to the next view of it, which is then up at once.
+describe("which screen takes the stage's main place", () => {
+  test("an agent's screen takes the main place once its picture is up, never a face waiting for one", async () => {
+    FakeRfb.held = [];
+    await openScreens(withCall(seedState(), { screens: [`a:${ATLAS_ID}`] }, [ATLAS_ID]), [ATLAS_ID]);
+    expect(stage().querySelector(".call-agent-screen")).not.toBeNull();
+    expect(mainTile()).toBeUndefined();
+    expect(stage().querySelector(".call-grid")).not.toBeNull();
+    await act(async () => FakeRfb.held?.at(-1)?.());
+    await settle(4);
+    expect(mainTile()).toBe(`a:${ATLAS_ID}`);
+    expect(stage().querySelector("[data-call-identity][data-main]")?.hasAttribute("data-sharing")).toBe(true);
+    // One this person can't see leaves the place to the tiles.
+    cleanup();
+    await openScreens(withCall(seedState(), { screens: [`a:${ATLAS_ID}`] }, [ATLAS_ID]), []);
+    expect(mainTile()).toBeUndefined();
+  });
+
+  test("an agent that left while its screen was up and comes back with it on waits for its new picture", async () => {
+    FakeRfb.held = [];
+    await openScreens(withCall(seedState(), { screens: [`a:${ADA_ID}`] }, [ADA_ID]), [ADA_ID]);
+    await act(async () => FakeRfb.held?.at(-1)?.());
+    await settle(4);
+    expect(mainTile()).toBe(`a:${ADA_ID}`);
+    const room = fakeMediaRooms.at(-1);
+    const ada = {
+      identity: `a:${ADA_ID}`,
+      kind: "agent" as const,
+      id: ADA_ID,
+      speaking: false,
+      micOn: true,
+      cameraOn: true,
+      screenOn: true,
+      activity: "listening" as const,
+      voice: "on" as const,
+      hand: null,
+      reconnecting: false,
+      weak: false,
+      quiet: false,
+    };
+    await act(async () => room?.members([]));
+    await settle(4);
+    // Longer than the picture it left is kept.
+    const now = Date.now;
+    Date.now = () => now() + 61_000;
+    try {
+      await act(async () => room?.members([ada]));
+      await settle(4);
+      expect(mainTile()).toBeUndefined();
+      await act(async () => FakeRfb.held?.at(-1)?.());
+      await settle(4);
+      expect(mainTile()).toBe(`a:${ADA_ID}`);
+    } finally {
+      Date.now = now;
+    }
+  });
+
+  test("a screen nobody asked for never takes the main place from one asked for; the newest asked wins, and my pin over both", async () => {
+    const main = mainTile;
+    const join = async (asked: Record<string, boolean>) => {
+      const state = withCall(seedState(), { screens: [`a:${ADA_ID}`, `a:${ATLAS_ID}`] }, [ADA_ID, ATLAS_ID]);
+      const call = state.voiceCalls?.live[0];
+      if (!call) throw new Error("no call");
+      const said = (by: Record<string, boolean>) => ({
+        ...call,
+        participants: call.participants.map((p) => (p.id in by ? { ...p, screenAsked: by[p.id] } : p)),
+      });
+      call.participants = said(asked).participants;
+      const socket = await openScreens(state, [ADA_ID, ATLAS_ID]);
+      await act(async () => socket.open());
+      return async (by: Record<string, boolean>) => {
+        const event = { type: "call.updated", channelId: ENG_ID, call: said(by) };
+        await act(async () => socket.push({ type: "event", channelId: ENG_ID, event }));
+        await settle(4);
+      };
+    };
+    // Atlas's screen came last, opened by its own work.
+    const now = await join({ [ADA_ID]: true, [ATLAS_ID]: false });
+    expect(main()).toBe(`a:${ADA_ID}`);
+    await click(within(stage()).getByRole("button", { name: "Fixar Atlas para mim" }));
+    expect(main()).toBe(`a:${ATLAS_ID}`);
+    await click(within(stage()).getByRole("button", { name: "Desafixar Atlas" }));
+    expect(main()).toBe(`a:${ADA_ID}`);
+    await now({ [ADA_ID]: true, [ATLAS_ID]: true });
+    expect(main()).toBe(`a:${ATLAS_ID}`);
+    cleanup();
+    // Ada's asked for after Atlas's, though hers was up first.
+    const then = await join({ [ADA_ID]: false, [ATLAS_ID]: true });
+    expect(main()).toBe(`a:${ATLAS_ID}`);
+    await then({ [ADA_ID]: true, [ATLAS_ID]: true });
+    expect(main()).toBe(`a:${ADA_ID}`);
+    cleanup();
+    // An older server says nothing of it: the newest, as it was.
+    await join({});
+    expect(main()).toBe(`a:${ATLAS_ID}`);
   });
 });

@@ -269,6 +269,9 @@ export function useRoutineControls(r: Routine) {
     /** "Pode virar hábito" (ADR 0317), off by default: on, its agent may be asked for one; off, its habit stops at once. */
     allowHabits: (allowed: boolean) =>
       action.mutate({ type: "update", id: r.id, patch: { scriptsAllowed: allowed } }, { onError: failed }),
+    /** Its own model (ADR 0331); null: its agent's again. */
+    setModel: (model: string | null) =>
+      action.mutate({ type: "update", id: r.id, patch: { model } }, { onError: failed }),
     continueUsage: () =>
       action.mutate(
         { type: "continueUsage", id: r.id },

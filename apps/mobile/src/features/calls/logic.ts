@@ -3,7 +3,6 @@ import { parseFaceEvent } from "@agenteschat/client/lib/call-faces";
 import { capTiles, raisedHands } from "@agenteschat/client/lib/call-grid";
 import { agentKeepsCallAwake } from "@agenteschat/client/lib/call-idle";
 import { activityOf, type CallMarks, isAtWork, marksOf, NO_MARKS } from "@agenteschat/client/lib/call-room";
-import { nearBottom } from "@agenteschat/client/lib/chat";
 import { workAuraColors } from "@agenteschat/ui/agent/aura";
 import { type AgentColorName, gradientOf } from "@agenteschat/ui/agent/engine";
 import { isCameraReaction } from "@agenteschat/ui/camera/catalog";
@@ -246,23 +245,25 @@ export function tilesOf(call: CallView | undefined, room: readonly RoomMember[],
 export const phoneCallsShape = (calls: unknown): boolean =>
   typeof (calls as { addAgent?: unknown } | null | undefined)?.addAgent === "function";
 
-export type TileAction = "hand" | "quiet" | "camera" | "mute" | "silence" | "profile" | "remove";
+export type TileAction = "hand" | "quiet" | "camera" | "screen" | "mute" | "silence" | "profile" | "remove";
 
 /**
  * What a tile's long press offers, as the web's ⋯ (in its order): my own hand on mine; an agent I may talk to stopped
- * from speaking (or let speak), its camera off or on for everyone (once it is in), muted for me, its profile and out of
- * the call; a person muted for me, and for owners
- * and admins their microphone off for everyone (while it is on) and out of the call (the phone has no person's
- * profile to open).
+ * from speaking (or let speak), its camera off or on for everyone (once it is in), the screen it shows off for everyone,
+ * muted for me, its profile and out of the call; a person muted for me, and for owners and admins their microphone off
+ * for everyone (while it is on) and out of the call (the phone has no person's profile to open).
  */
 export function tileActions(
-  tile: Pick<Tile, "kind" | "me" | "muted" | "chip">,
+  tile: Pick<Tile, "kind" | "me" | "muted" | "chip" | "screen">,
   may: { talk: boolean; manage: boolean },
 ): TileAction[] {
   if (tile.me) return ["hand"];
   if (tile.kind === "agent") {
-    const camera: TileAction[] = tile.chip === "joining" ? [] : ["camera"];
-    return may.talk ? ["quiet", ...camera, "silence", "profile", "remove"] : [...camera, "silence", "profile"];
+    const shown: TileAction[] = [
+      ...(tile.chip === "joining" ? [] : (["camera"] as const)),
+      ...(tile.screen ? (["screen"] as const) : []),
+    ];
+    return may.talk ? ["quiet", ...shown, "silence", "profile", "remove"] : [...shown, "silence", "profile"];
   }
   if (!may.manage) return ["silence"];
   return tile.muted ? ["silence", "remove"] : ["mute", "silence", "remove"];
@@ -286,6 +287,23 @@ export const agentsBusy = (room: readonly RoomMember[]) =>
 export function mainScreen(order: readonly string[], tiles: readonly Tile[]): Tile | null {
   const sharing = order.flatMap((who) => tiles.find((x) => x.identity === who && x.screen) ?? []);
   return sharing.findLast((x) => x.screenAsked) ?? sharing.at(-1) ?? null;
+}
+
+/**
+ * The screens the stage draws: the one in the main place, and one on its way there. A person's takes it at once; an
+ * agent's only once its picture is up (`live`), opening out of sight until then, with whatever had the place before.
+ */
+export function stageScreens(
+  order: readonly string[],
+  tiles: readonly Tile[],
+  live: readonly string[],
+): { main: Tile | null; opening: Tile | null } {
+  const next = mainScreen(order, tiles);
+  const main = mainScreen(
+    order.filter((who) => identityOf(who)?.kind === "person" || live.includes(who)),
+    tiles,
+  );
+  return { main, opening: next === main ? null : next };
 }
 
 /** A phone's stage shows this many tiles at most: past it, the last place is a "+N" tile that opens who is in it. */
@@ -463,21 +481,6 @@ export function captionOf(text: string): Caption | null {
     final: c.final === true,
     lang: typeof c.lang === "string" ? c.lang : null,
   };
-}
-
-/** The captions' box is about four lines tall: only at its very end does it follow the newest. */
-const CAPTIONS_END = 8;
-
-/**
- * Whether the captions follow the newest line after a scroll: from its very end, until the person scrolls up. On the
- * way down to a new line it still does, or a line growing meanwhile would stop it halfway.
- */
-export function captionsFollow(
-  was: { follows: boolean; top: number },
-  box: { scrollHeight: number; scrollTop: number; clientHeight: number },
-): { follows: boolean; top: number } {
-  const top = box.scrollTop;
-  return { follows: nearBottom(box, CAPTIONS_END) || (was.follows && top >= was.top), top };
 }
 
 /** A call's running time as a clock: "4:07", "1:02:09". */

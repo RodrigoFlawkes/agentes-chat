@@ -12,6 +12,7 @@ import {
 } from "./call-faces";
 import type { CallIdleStage } from "./call-idle";
 import { type CallAgentActivity, MY_SPEECH_IDLE, type MySpeech, mySpeechAfter, stampSpeakers } from "./call-room";
+import { nearBottom } from "./chat";
 
 export type { CallAgentActivity } from "./call-room";
 
@@ -193,6 +194,28 @@ export function receiveCaption(
   update((lines) => withCaption(lines, caption, Date.now()));
   if (captionWaiting(caption))
     setTimeout(() => update((lines) => withoutWaitsBefore(lines, Date.now() - CAPTION_WAIT_MS)), CAPTION_WAIT_MS);
+}
+
+/** The captions' end, about one of their lines: a nudge of the wheel or the finger is not reading back. */
+const CAPTIONS_END_PX = 32;
+
+/** Whether the captions follow the newest line, and where their box was scrolled when that was last read. */
+export interface CaptionsAt {
+  follows: boolean;
+  top: number;
+}
+
+/**
+ * Whether the captions follow the newest line after a scroll: until the person scrolls up past a line, and again once
+ * they come back near the end. On the way down to a new line they still do, or a line growing meanwhile would stop
+ * them halfway. The web and the phone.
+ */
+export function captionsFollow(
+  was: CaptionsAt,
+  box: { scrollHeight: number; scrollTop: number; clientHeight: number },
+): CaptionsAt {
+  const top = box.scrollTop;
+  return { follows: nearBottom(box, CAPTIONS_END_PX) || (was.follows && top >= was.top), top };
 }
 
 /** The room's members now, with who last spoke and my own speech followed (`me`: my room identity). */

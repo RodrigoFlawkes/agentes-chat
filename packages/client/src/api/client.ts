@@ -359,6 +359,7 @@ import type {
   Routine,
   RoutineHook,
   RoutineInput,
+  RoutineModelView,
   RoutinePatch,
   RoutineRun,
   RoutineRunCall,
@@ -2203,6 +2204,8 @@ export interface ApiClient {
     runs(orgId: string, id: string): Promise<RoutineRun[]>;
     /** Its script with its code (ADR 0317), for who reads its prompt; null without one. */
     script(orgId: string, id: string): Promise<RoutineScriptDetail | null>;
+    /** What it may think with (ADR 0331), for who may change it; picked with `update`. */
+    model(orgId: string, id: string): Promise<RoutineModelView>;
     /** "Voltar ao agente": retires its script, and its agent does every run again. */
     undoScript(orgId: string, id: string): Promise<Routine>;
     /** The calls a webhook routine's run carried, as kept (who manages it). */
@@ -2713,7 +2716,8 @@ export interface ApiClient {
     /**
      * Take over while watching; the agent waits until handed back. `runId`: the run whose card it
      * was taken from (the take over is bound to it, so its card stays in that conversation). `callId`: a desktop taken
-     * from that live call, for its people to go on watching; only the answer's `callId` says it is shared.
+     * from that live call, for its people to go on watching; only the answer's `callId` says it is shared. `from`: who
+     * has control of it in that call now, taken over from them (409 once it is someone else's).
      */
     takeover(
       orgId: string,
@@ -2722,6 +2726,7 @@ export interface ApiClient {
       screen?: ScreenKind,
       seat?: Seat,
       callId?: string,
+      from?: string,
     ): Promise<BrowserHandoff>;
     /**
      * The person in control opens a site (a bare host gets https://), or goes back, forward or reloads; a closed

@@ -337,10 +337,36 @@
 .call-stage__strip::-webkit-scrollbar {
   display: none;
 }
+/* More tiles past an edge: they fade out over the strip's own padding, which leaves the ones that fit whole. Not the
+   mask other rows have, which would cut the main tile too: it is in this list, drawn outside its box. */
+.call-stage__strip[data-fade-start="true"]::before,
+.call-stage__strip[data-fade-end="true"]::after {
+  --edge: calc(-1 * var(--space-4));
+  content: "";
+  position: sticky;
+  z-index: var(--z-lifted);
+  flex: none;
+  width: var(--space-4);
+  pointer-events: none;
+}
+.call-stage__strip[data-fade-start="true"]::before {
+  inset-inline-start: var(--edge);
+  margin-inline: var(--edge) calc(-1 * var(--space-2));
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+.call-stage__strip[data-fade-end="true"]::after {
+  inset-inline-end: var(--edge);
+  margin-inline: calc(-1 * var(--space-2)) var(--edge);
+  background: linear-gradient(to left, var(--bg), transparent);
+}
 
 .call-stage__strip > .call-tile-slot {
   flex: none;
   width: var(--strip-tile-w);
+  /* Its own height, not `aspect-ratio`'s: WebKit keeps the one the grid gave a tile that stays as the box turns into
+     the strip, however narrow the tile gets. */
+  height: calc(var(--strip-tile-w) * 9 / 16);
+  aspect-ratio: auto;
 }
 
 .call-tile-slot {
@@ -403,6 +429,18 @@
   box-shadow: none;
 }
 
+/* On a small tile a name on the arrow would cover the screen: the arrow alone, smaller. Who is in control is the face in
+   the tile's band. */
+@container (max-width: 279px) {
+  .call-agent-screen :is(.lf-cur__tag, .brw-cur__who, .brw-cur__mark) {
+    display: none;
+  }
+  .call-agent-screen :is(.lf-cur__arrow, .brw-cur__arrow) {
+    scale: 0.6;
+    transform-origin: 0 0;
+  }
+}
+
 /* Its last picture while the window was out of sight, where the live view draws the same one. */
 .call-agent-screen__still {
   position: absolute;
@@ -456,11 +494,11 @@
   flex-direction: column;
   gap: var(--space-2);
   /*
-   * About five lines until the person drags it (`PanelGrip`), the newest at the bottom: older ones scroll up, the tiles
-   * and the bar keep their place. Three held barely two lines of a long turn, which then read as a block jumping past.
+   * About five lines from its first one until the person drags it (`PanelGrip`), the newest at the bottom: older ones
+   * scroll up, the tiles and the bar keep their place. Three held barely two lines of a long turn, which then read as a
+   * block jumping past.
    */
-  height: var(--captions-h, auto);
-  max-height: var(--captions-h, calc(var(--space-6) * 5));
+  height: var(--captions-h, calc(var(--space-6) * 5));
   overflow-y: auto;
   overscroll-behavior: contain;
   font-size: var(--text-sm);

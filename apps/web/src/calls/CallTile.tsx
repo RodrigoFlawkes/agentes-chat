@@ -4,6 +4,7 @@ import {
   useQuietAgentInCall,
   useRemoveAgentFromCall,
   useRemovePersonFromCall,
+  useStopAgentScreenInCall,
 } from "@agenteschat/client";
 import { NAME_WAIT_MS } from "@agenteschat/client/lib/call-card";
 import { gazeToward } from "@agenteschat/client/lib/call-faces";
@@ -125,9 +126,9 @@ const FACE_STATE: Record<NonNullable<CallMember["activity"]>, AgentState> = {
 
 /**
  * What can be done to someone in the call from their tile, by its right click and its ⋯: an agent stopped from
- * speaking (or let speak), its camera off or on for everyone, muted for me, its profile, taken out of the call; a person muted for me, their profile, taken
- * out by owners and admins; my own hand. Only what the server would allow shows. `takeScreen`: takes control of the
- * computer its tile shows.
+ * speaking (or let speak), its camera off or on and its screen off for everyone, muted for me, its profile, taken out
+ * of the call; a person muted for me, their profile, taken out by owners and admins; my own hand. Only what the server
+ * would allow shows. `takeScreen`: takes control of the computer its tile shows.
  */
 export function useTileMenu(
   member: CallMember,
@@ -149,6 +150,7 @@ export function useTileMenu(
   const removeAgent = useRemoveAgentFromCall(callOrg, callId);
   const removePerson = useRemovePersonFromCall(callOrg, callId);
   const mutePerson = useMutePersonInCall(callOrg, callId);
+  const stopScreen = useStopAgentScreenInCall(callOrg, callId);
   const host = member.kind === "person" && can(org, "manage_members");
   const pin = useContext(StagePin);
   const failed = (error: unknown) => toast.show(errorText(t, error));
@@ -220,6 +222,18 @@ export function useTileMenu(
               label: member.cameraOn ? t("call.cameraOffFor", { name }) : t("call.cameraOnFor", { name }),
               icon: member.cameraOn ? "cameraOff" : "camera",
               run: () => calls.setAgentCamera(member.id, !member.cameraOn),
+            },
+          ] satisfies MenuEntry[])
+        : []),
+      // Whatever its computer is doing, one that froze too: the screen leaves the call, not the computer.
+      ...(member.kind === "agent" && member.screenOn
+        ? ([
+            {
+              kind: "item",
+              id: "screen",
+              label: t("call.tile.stopScreen", { name }),
+              icon: "screenShare",
+              run: () => stopScreen.mutate(member.id, { onError: failed }),
             },
           ] satisfies MenuEntry[])
         : []),
@@ -299,6 +313,8 @@ export interface CallTileProps {
   small?: boolean;
   /** The stage's main tile: as big as its room holds, a shared screen in its own shape. */
   main?: boolean;
+  /** An agent's shared screen has its picture up on this tile (it keeps it through a drop), or no longer (the tile gone too). */
+  onScreenLive?: (identity: string, live: boolean) => void;
 }
 
 /** One person or agent in the call, on the kit's tile: camera or live face, name, an agent's state, muted marks. */
@@ -310,6 +326,7 @@ export function CallTile({
   plain = false,
   small = false,
   main = false,
+  onScreenLive,
 }: CallTileProps) {
   const { t } = useTranslation();
   const calls = useCalls();
@@ -339,6 +356,16 @@ export function CallTile({
   const [screenView, setScreenView] = useState<DesktopViewState>("connecting");
   const agentScreen = member.kind === "agent" && member.screenOn && !joining;
   const showScreen = agentScreen && screenView === "live";
+  // Shared again later, it opens anew: never live from the time before.
+  useEffect(() => {
+    if (!agentScreen) setScreenView("connecting");
+  }, [agentScreen]);
+  // Connecting says nothing: a screen on its way isn't up yet, and one that dropped is coming back.
+  const screenUp = !agentScreen ? false : screenView === "connecting" ? null : screenView === "live";
+  useEffect(() => {
+    if (screenUp !== null) onScreenLive?.(member.identity, screenUp);
+  }, [screenUp, onScreenLive, member.identity]);
+  useEffect(() => () => onScreenLive?.(member.identity, false), [onScreenLive, member.identity]);
   const control = useScreenControl(member, { on: showScreen && !plain, main });
   const sharing = showScreen || (showVideo && source === "screen");
   // The shared screen's width over its height, once its picture says it.
@@ -479,6 +506,9 @@ export function CallTile({
         state={state}
         chip={small ? undefined : chip}
         control={inControl}
+        controlFace={
+          control.by ? <PersonAvatar id={control.by} name={driverName("person", control.by)} size="xs" /> : undefined
+        }
         footAction={
           act && (
             <Button

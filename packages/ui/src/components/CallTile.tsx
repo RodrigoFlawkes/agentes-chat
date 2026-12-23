@@ -36,8 +36,10 @@ export interface CallTileProps extends HTMLAttributes<HTMLDivElement> {
   state?: CallTileState;
   /** The chip's words ("Ada will join in a moment"). */
   chip?: string;
-  /** Who is in control of the computer it shows ("Ana is in control"), a person's mark before it, in the chip's place. */
+  /** Who is in control of the computer it shows ("Ana is in control"), in the chip's place. */
   control?: string;
+  /** Their tiny face before those words, all that is left of them on a small tile; a person's mark without it. */
+  controlFace?: ReactNode;
   /** At the end of the band under a shared screen (`foot="under"`), which grows to hold it: one small button. */
   footAction?: ReactNode;
   /** Speaking now: a ring round the tile in `color`'s tones. */
@@ -91,6 +93,7 @@ export function CallTile({
   state,
   chip,
   control,
+  controlFace,
   footAction,
   speaking,
   color,
@@ -192,8 +195,8 @@ export function CallTile({
         </span>
         {control ? (
           <span className="ac-call-tile__chip" data-control="" role="status" title={control}>
-            <Icon name="person" size={16} />
-            <span>{control}</span>
+            {controlFace ?? <Icon name="person" size={16} />}
+            <span className="ac-call-tile__control">{control}</span>
           </span>
         ) : (
           chip && (

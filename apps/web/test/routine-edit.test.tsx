@@ -375,6 +375,7 @@ describe("Rotinas: the routine's page, edited where it is", () => {
       "Quando",
       "Onde entrega",
       "Quando posta",
+      "Modelo",
     ]);
     for (const label of group.querySelectorAll("label")) expect(label.control).toBeTruthy();
     // The head says when it runs next, once, on its state's line: no kind word over its name, and the schedule only as
@@ -575,6 +576,37 @@ describe("Rotinas: the routine's page, edited where it is", () => {
     expect(within(fields(dialog)).getByRole("button", { name: "Sobre Quando posta" })).toBeTruthy();
     await pick(within(fields(dialog)).getByRole("combobox", { name: "Quando posta" }), /^Toda vez/);
     expect(lastPatch(state)).toEqual({ report: "always" });
+  });
+
+  test("Modelo offers the agent's AI and changes at once, back to the agent's too", async () => {
+    const { state } = await open();
+    const dialog = await page();
+    const model = () => within(fields(dialog)).getByRole("combobox", { name: "Modelo" });
+    const agents = model().textContent ?? "";
+    expect(agents).toStartWith("O mesmo de ");
+    await pick(model(), "Claude Haiku 5.5");
+    expect(lastPatch(state)).toEqual({ model: "claude-haiku-5-5" });
+    expect(model().textContent).toBe("Claude Haiku 5.5");
+    await pick(model(), new RegExp(`^${agents}`));
+    expect(lastPatch(state)).toEqual({ model: null });
+    expect(model().textContent).toBe(agents);
+  });
+
+  test("Who can't change a routine reads the model it has of its own, and nothing about its agent's", async () => {
+    const own = async (model: { value: string; label: string } | null) => {
+      cleanup();
+      await open(async (api) => {
+        const list = api.routines.list;
+        api.routines.list = async (orgId) => (await list(orgId)).map((r) => ({ ...r, canManage: false, model }));
+      });
+      await click(within(card("Resumo da semana")).getByText("Resumo da semana"));
+      await settle(6);
+      return screen().getByRole("dialog", { name: "Resumo da semana" });
+    };
+    const lighter = await own({ value: "haiku", label: "Haiku" });
+    expect(fields(lighter).textContent).toContain("Haiku");
+    expect(within(lighter).queryByRole("combobox", { name: "Modelo" })).toBeNull();
+    expect(within(await own(null)).queryByText("Modelo")).toBeNull();
   });
 });
 

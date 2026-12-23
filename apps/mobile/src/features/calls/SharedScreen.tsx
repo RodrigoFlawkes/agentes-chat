@@ -18,19 +18,24 @@ const RADIUS = SPACE[3];
 
 /**
  * A screen shared in the call, in the stage's main place: whole and in its own shape, with who shares it under the
- * picture, never on it. An agent's is its computer's live view, which a tap opens; one this person can't watch says so
- * to the stage (`onGone`).
+ * picture, never on it. An agent's is its computer's live view, which a tap opens; it says to the stage when its picture
+ * is up (`onLive`), and that this person can't watch it (`onGone`). `opening`: not in the main place yet, it opens over
+ * the same room out of sight and out of reach, so its picture is there the moment it shows.
  */
 export function SharedScreen({
   tile,
   viewer,
+  opening = false,
   onWatch,
+  onLive,
   onGone,
 }: {
   tile: Tile;
   /** This phone's own identity in the call. */
   viewer: string;
+  opening?: boolean;
   onWatch: (agentId: string) => void;
+  onLive: () => void;
   onGone: () => void;
 }) {
   const { t } = useTranslation();
@@ -47,7 +52,10 @@ export function SharedScreen({
   const width = Math.max(0, Math.floor(Math.min(room.width, (room.height - words) * shape)));
   return (
     <View
-      style={styles.room}
+      style={opening ? styles.opening : styles.room}
+      pointerEvents={opening ? "none" : undefined}
+      accessibilityElementsHidden={opening}
+      importantForAccessibility={opening ? "no-hide-descendants" : undefined}
       onLayout={({ nativeEvent: { layout } }) => setRoom({ width: layout.width, height: layout.height })}
     >
       <View style={[styles.picture, { width, aspectRatio: shape, backgroundColor: colors.sunken }]}>
@@ -56,7 +64,10 @@ export function SharedScreen({
             <ScreenWatch
               agentId={tile.id}
               connect={front && focused}
-              onState={(state) => previewGivesUp(state) && onGone()}
+              onState={(state) => {
+                if (state === "live") onLive();
+                else if (previewGivesUp(state)) onGone();
+              }}
               onShape={setShape}
               radius={RADIUS}
               style={{ width }}
@@ -113,6 +124,8 @@ export function ScreenAgain({ agentId, onBack }: { agentId: string; onBack: () =
 
 const styles = StyleSheet.create({
   room: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center" },
+  // Laid out at its full size, never a point wide: the page draws its picture before it is seen.
+  opening: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", opacity: 0 },
   picture: { borderRadius: RADIUS, overflow: "hidden" },
   who: { maxWidth: "100%", alignItems: "center", gap: SPACE[1], paddingTop: SPACE[2] },
   sharing: { flexDirection: "row", alignItems: "flex-start", gap: SPACE[1] },
