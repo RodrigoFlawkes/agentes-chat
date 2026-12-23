@@ -442,7 +442,8 @@ export const Sidebar = memo(function Sidebar() {
   const prefetchAgentDm = (agentId: string) => prefetchDm(qc, api, orgId, "agent", agentId);
   const prefetchPersonDm = (userId: string) => prefetchDm(qc, api, orgId, "person", userId);
   // …and the unread and latest ones as soon as the workspace opens.
-  usePrefetchRecent(orgId, 8);
+  // Keep startup prefetch light so the conversation being opened isn't queued behind 8 others on single-threaded PGlite.
+  usePrefetchRecent(orgId, 2);
   // The right hand (ADR 0137): the first of the agents; outside its audience, none.
   const rightHand = dir.agents.find((a) => isRightHand(a) && a.canTalk !== false);
   const dmOf = new Map((dms.data ?? []).map((d) => [d.with.id, d]));

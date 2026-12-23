@@ -2471,11 +2471,13 @@ export function usePrefetchRecent(orgId: string, count = RECENT_PREFETCH, { whol
     const lastIds = new Map<string, string | null>();
     for (const c of channels.data ?? []) lastIds.set(c.id, c.lastMessage?.id ?? null);
     for (const d of dms.data ?? []) lastIds.set(d.channelId, d.lastMessage?.id ?? null);
-    const run = () => {
+    let cancelled = false;
+    const run = async () => {
       for (const id of ids) {
+        if (cancelled) return;
         if (conversationKept(qc, orgId, id, lastIds.get(id) ?? null, whole)) continue;
         if (whole) prefetchConversation(qc, api, orgId, id);
-        else void qc.prefetchQuery(messagesQuery(api, orgId, id));
+        else await qc.prefetchQuery(messagesQuery(api, orgId, id)).catch(() => {});
       }
     };
     const idle = globalThis as {
@@ -2483,11 +2485,17 @@ export function usePrefetchRecent(orgId: string, count = RECENT_PREFETCH, { whol
       cancelIdleCallback?: (handle: number) => void;
     };
     if (idle.requestIdleCallback) {
-      const handle = idle.requestIdleCallback(run, { timeout: 2_000 });
-      return () => idle.cancelIdleCallback?.(handle);
+      const handle = idle.requestIdleCallback(() => void run(), { timeout: 2_000 });
+      return () => {
+        cancelled = true;
+        idle.cancelIdleCallback?.(handle);
+      };
     }
-    const timer = setTimeout(run, 300);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => void run(), 1_500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [ready, orgId, count, whole, api, qc]);
 }
 

@@ -4,24 +4,17 @@ import {
   agentGroupsQuery,
   agentsQuery,
   type Channel,
-  channelMembersQuery,
   channelsQuery,
-  channelThreadsQuery,
-  consultationsQuery,
   type DirectMessage,
   dmsQuery,
-  followUpsQuery,
   formerAgentsQuery,
   keys,
   membersQuery,
   messagesQuery,
-  pinsQuery,
   readBoot,
   rolesQuery,
-  routinesQuery,
   sidebarItemsQuery,
   type ThreadInfo,
-  usageQuery,
 } from "@agenteschat/client";
 import { opensInConversation } from "@agenteschat/client/lib/threads";
 import type { QueryClient } from "@tanstack/react-query";
@@ -57,22 +50,10 @@ export function prefetchShell(qc: QueryClient, api: ApiClient, orgId: string) {
   void qc.prefetchQuery(sidebarItemsQuery(api, orgId));
 }
 
-/** What a conversation opens with, all at once instead of one after another. */
+/** What a conversation opens with first: keep hover/intent prefetch to messages and active sidebar essentials. */
 export function prefetchConversation(qc: QueryClient, api: ApiClient, orgId: string, channelId: string) {
   hydrateSavedChat(orgId, channelId);
   void qc.prefetchQuery(messagesQuery(api, orgId, channelId));
-  void qc.prefetchQuery(channelMembersQuery(api, orgId, channelId));
-  void qc.prefetchQuery(channelThreadsQuery(api, orgId, channelId, "all"));
-  void qc.prefetchQuery(channelThreadsQuery(api, orgId, channelId, "archived"));
-  void qc.prefetchQuery(consultationsQuery(api, orgId, channelId));
-  void qc.prefetchQuery(followUpsQuery(api, orgId, channelId));
-  if (api.pins) void qc.prefetchQuery(pinsQuery(api, orgId, channelId));
-  const filesFilter = recentFilesFilters(channelId);
-  void qc.prefetchInfiniteQuery({
-    queryKey: keys.artifactList(orgId, filesFilter),
-    queryFn: ({ pageParam }) => api.artifacts.page(orgId, filesFilter, pageParam || undefined),
-    initialPageParam: "",
-  });
 }
 
 /**
@@ -105,15 +86,6 @@ export function prefetchDm(qc: QueryClient, api: ApiClient, orgId: string, kind:
   preloadConversationChunk("dm");
   if (kind === "agent") {
     void qc.prefetchQuery(agentDetailQuery(api, orgId, id));
-    void qc.prefetchQuery(routinesQuery(api, orgId));
-    void qc.prefetchQuery(usageQuery(api, orgId));
-    if (api.desktop?.status) {
-      void qc.prefetchQuery({
-        queryKey: keys.agentDesktop(orgId, id),
-        queryFn: () => api.desktop.status(orgId, id, undefined, true),
-        retry: false,
-      });
-    }
   }
   const known = qc
     .getQueryData<DirectMessage[]>(keys.dms(orgId))
