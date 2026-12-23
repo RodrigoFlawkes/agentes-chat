@@ -13,7 +13,7 @@ import {
   updateArtifact,
 } from "./artifacts";
 import { type RunAuthority, runAuthorityById, UUID } from "./authority";
-import { type BlockStateView, getBlockState } from "./block-state";
+import { type BlockStateView, loadBlockState } from "./block-state";
 import { requireChannelAccess } from "./channels";
 import { getChannelCached } from "./context";
 import { publishDelivery } from "./delivery";
@@ -814,9 +814,9 @@ export async function messageCards(
     await Promise.all(
       interactive.map(async (a) => {
         try {
-          if (a.kind === "poll") out.polls.push(await getPoll(deps, userId, orgId, a.id));
-          else if (a.kind === "choices") out.choices.push(await getChoices(deps, userId, orgId, a.id));
-          else if (a.kind === "block") out.blocks.push(await getBlockState(deps, userId, orgId, a.id, a.shownVersion));
+          if (a.kind === "poll" && a.channelId) out.polls.push(await loadPollView(deps.db, orgId, a.id, a.channelId));
+          else if (a.kind === "choices") out.choices.push(await loadChoicesView(deps.db, orgId, a.id));
+          else if (a.kind === "block") out.blocks.push(await loadBlockState(deps.db, orgId, a.id, a.shownVersion));
         } catch (err) {
           if (!(err instanceof NotFoundError || err instanceof ForbiddenError)) throw err;
         }
