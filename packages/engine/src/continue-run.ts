@@ -70,7 +70,7 @@ export async function continueRun(
   const byPerson = stopped.status === "canceled";
   // Long work its AI provider cut off (ADR 0121): its end, posted home, is where it goes on from.
   const providerCut = stopped.status === "failed";
-  if (!(byPerson || providerCut || skipped) || !stopped.transcript) throw notContinuable();
+  if (!(byPerson || providerCut || skipped) || !stopped.transcript || stopped.transcript.pruned) throw notContinuable();
   const [work] = stopped.workId
     ? await db
         .select()

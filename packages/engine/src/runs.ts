@@ -700,7 +700,8 @@ export const canceledBySql = (error: SQL) =>
  * background work off. A work that ended any other way is followed up instead (`endWork`).
  */
 export function continuableEnd(run: Pick<AgentRun, "status" | "error" | "workId" | "transcript">) {
-  if (!run.transcript) return false;
+  // Its conversation was dropped (`pruneEndedRunTranscripts`): nothing to go on from.
+  if (!run.transcript || run.transcript.pruned) return false;
   if (run.status === "canceled") return canceledBy(run.error) !== null;
   return run.status === "failed" && Boolean(run.workId) && providerFailure(run.error) !== null;
 }
