@@ -1,11 +1,29 @@
+import { LOCATION_MAX } from "@agenteschat/ui/meeting-link";
 import { z } from "zod";
 import { listAudit } from "../agent-audit";
-import { getArtifact, listArtifacts, listArtifactVersions, listDeletedArtifacts } from "../artifacts";
+import { getOwnDomain } from "../agent-mail/domains";
+import {
+  type ArtifactDetailView,
+  getArtifact,
+  listArtifacts,
+  listArtifactVersions,
+  listDeletedArtifacts,
+} from "../artifacts";
+import {
+  type CalendarDeps,
+  calendarRange,
+  confirmCalendarProposal,
+  createCalendarEvent,
+  deleteCalendarEvent,
+  dismissCalendarProposal,
+  respondToEvent,
+  updateCalendarEvent,
+} from "../calendar";
 import { getCodingTask } from "../coding/tasks";
 import { listDatabaseConnections, listDatabaseTables } from "../databases/connections";
 import { listDevices } from "../devices";
 import { listFolders } from "../drive-folders";
-import { ForbiddenError, NotFoundError } from "../errors";
+import { ForbiddenError, NotFoundError, ValidationError } from "../errors";
 import { listInviteLinks, listWaitingJoinRequests } from "../invite-requests";
 import { createIssueColumn, deleteIssueColumn, listIssueColumns, updateIssueColumn } from "../issue-columns";
 import { deleteIssue } from "../issue-deletion";
@@ -25,6 +43,7 @@ import {
 } from "../issues";
 import { listMachines } from "../machines";
 import { getOrgSettings, listRuns, orgOverview, orgSettingsFor, usageReport } from "../management";
+import { appPageLink, fileLink } from "../message-links";
 import { listNotifications, NOTIFICATION_FILTERS, notificationCounts } from "../notifications";
 import { listInvitationsWithStatus, listMembers, requirePermission } from "../organizations";
 import { getPersonLimits } from "../person-usage";
@@ -37,7 +56,6 @@ import { describeHits, searchForUser } from "../search";
 import { canViewCost, usageSummary } from "../usage";
 import type { AppPrincipal } from "./grants";
 import { type AppsToolDeps, cleanUntrusted, page, type RegisterTool } from "./tools";
-import { appsUrls } from "./urls";
 import { appWrites, areaInput, asData, confirmed, fieldsOf, givenFields, needArgs, needKey, services } from "./writes";
 
 /**
@@ -55,6 +73,7 @@ const READS = [
   "columns",
   "projects",
   "reminders",
+  "calendar",
   "files",
   "file",
   "file_versions",
@@ -81,6 +100,7 @@ const READS = [
   "computers",
   "devices",
   "sandbox",
+  "email_domain",
 ] as const;
 
 const WORK = [
@@ -102,6 +122,12 @@ const WORK = [
   "project_delete",
   "remind",
   "cancel_reminder",
+  "event_create",
+  "event_update",
+  "event_delete",
+  "event_respond",
+  "event_confirm",
+  "event_dismiss",
 ] as const;
 
 const STATUS = ["todo", "in_progress", "in_review", "done", "canceled"] as const;
@@ -109,6 +135,27 @@ const ID = z.string().min(1).max(64);
 const IDS = z.array(ID).max(200);
 
 const ASSIGNEE = z.object({ type: z.enum(["person", "agent"]), id: ID }).strict();
+const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const AT = z.iso.datetime({ offset: true });
+const DAY_MS = 86_400_000;
+
+const FILE_CHARS = 40_000;
+
+/** A file as `asData` gives it, its text whole from `cursor` (a character's place) in parts of `FILE_CHARS`. */
+function fileOut(file: ArtifactDetailView, cursor = "0") {
+  const at = Number(cursor);
+  if (!Number.isSafeInteger(at) || at < 0) throw new ValidationError("Unknown cursor");
+  const out = asData(file) as { content: Record<string, unknown> };
+  let left = 0;
+  for (const key of ["markdown", "html", "mermaid", "text"]) {
+    const value = (file.content as unknown as Record<string, unknown>)[key];
+    if (typeof value !== "string") continue;
+    const text = cleanUntrusted(value, Number.POSITIVE_INFINITY).text;
+    left = Math.max(0, text.length - at - FILE_CHARS);
+    out.content[key] = { untrusted_text: text.slice(at, at + FILE_CHARS), ...(left ? { truncated: true } : {}) };
+  }
+  return { file: out, ...(left ? { characters_left: left, next_cursor: String(at + FILE_CHARS) } : {}) };
+}
 
 /** The session link carries its remote id, so stays in the app. This read reaches no external service. */
 async function codingCard(deps: AppsToolDeps, p: AppPrincipal, id: string) {
@@ -146,14 +193,11 @@ export const WORK_FIELDS = z
     task_id: ID.optional(),
     id: ID.optional(),
     title: z.string().min(1).max(300).optional(),
-    text: z.string().min(1).max(20_000).optional(),
+    text: z.string().min(1).max(20_000).optional().describe("A comment, a reminder's words or an event's description."),
     criteria: z.array(z.string().max(500)).max(50).optional(),
     assignees: z.array(ASSIGNEE).max(20).optional(),
     priority: z.enum(["low", "normal", "high"]).optional(),
-    due: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    due: DAY.optional(),
     labels: z.array(z.string().max(40)).max(20).optional(),
     project_id: ID.optional(),
     column_id: ID.optional(),
@@ -169,20 +213,58 @@ export const WORK_FIELDS = z
     message_id: ID.optional(),
     agent: ID.optional(),
     channel_id: ID.optional(),
-    at: z.iso.datetime({ offset: true }).optional(),
+    at: AT.optional(),
     name: z.string().min(1).max(80).optional(),
     color: z.string().max(20).optional(),
     archived: z.boolean().optional(),
     index: z.number().int().min(0).optional(),
     move_to: ID.optional(),
+    event_id: ID.optional(),
+    start: AT.optional(),
+    end: AT.optional(),
+    start_date: DAY.optional().describe("An event of whole days: its first, with no start or end."),
+    end_date: DAY.optional(),
+    timezone: z.string().max(64).optional(),
+    location: z.string().max(LOCATION_MAX).nullable().optional().describe("A place, or an outside meeting's link."),
+    call: z
+      .boolean()
+      .optional()
+      .describe("Hold the event as a call in channel_id: the agents invited join once a person is in it."),
+    participants: z
+      .array(ASSIGNEE)
+      .max(100)
+      .optional()
+      .describe("Everyone invited. Lodi, invited to an event with a Google Meet or Teams link, joins that meeting."),
+    repeat: z
+      .object({
+        freq: z.enum(["daily", "weekly", "monthly", "yearly"]),
+        interval: z.number().int().min(1).max(1000).optional(),
+        byWeekday: z
+          .array(z.string().regex(/^([+-]?[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/))
+          .max(14)
+          .optional(),
+        until: DAY.optional(),
+        count: z.number().int().min(1).max(10_000).optional(),
+      })
+      .strict()
+      .nullable()
+      .optional()
+      .describe("Null: it no longer repeats."),
+    scope: z.enum(["this", "following", "all"]).optional().describe("Which dates of a repeating event."),
+    occurrence_start: AT.optional().describe("The date meant by scope this or following: its occurrenceStart."),
+    answer: z.enum(["accepted", "declined"]).optional(),
   })
   .strict();
 
 export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: RegisterTool) {
-  const base = `${appsUrls(deps.publicUrl).issuer}/org/${p.orgId}`;
   const person = { type: "person" as const, userId: p.userId };
   const issues = { db: deps.db, pubsub: deps.pubsub };
   const { act } = appWrites(deps, p);
+  const calendar = (): CalendarDeps => ({
+    ...issues,
+    publicUrl: deps.publicUrl,
+    calls: services(deps).cards.services?.calls,
+  });
   const listed = (items: unknown[], args: { cursor?: string; limit?: number }, key: string) => {
     const { slice, next_cursor } = page(items, args.cursor, args.limit, key);
     return { items: asData(slice), next_cursor };
@@ -193,13 +275,15 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
     {
       scope: "read",
       title: "Read the workspace",
-      description: `Reads what ${p.personName} sees. Lists take limit and cursor. task, task_activity, file, file_versions and database_tables take id. coding_task takes the coding_task_id from read_conversation as id and returns progress, result, PR, checks and the local thread_id for read_conversation.`,
+      description: `Reads what ${p.personName} sees. Lists take limit and cursor, long files cursor. task, task_activity, file, file_versions and database_tables take id. coding_task takes read_conversation's coding_task_id as id, and gives its progress, result, PR, checks and thread_id. calendar takes from and to (else the next 7 days).`,
       input: z
         .object({
           what: z.enum(READS),
           id: ID.optional(),
           query: z.string().max(200).optional(),
           status: z.enum(STATUS).optional(),
+          from: z.string().max(40).optional(),
+          to: z.string().max(40).optional(),
           limit: z.number().int().min(1).max(100).optional(),
           cursor: z.string().max(200).optional(),
         })
@@ -232,11 +316,16 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
           return one(await listIssueProjects(deps.db, p.userId, p.orgId));
         case "reminders":
           return one(await listMyReminders(deps.db, p.userId, p.orgId));
+        case "calendar": {
+          const from = args.from ?? new Date().toISOString();
+          const to = args.to ?? new Date(Date.parse(from) + 7 * DAY_MS || 0).toISOString();
+          return one(await calendarRange(calendar(), p.userId, p.orgId, from, to));
+        }
         case "files":
           return listed(await listArtifacts(deps.db, person, p.orgId, { q: args.query, limit: 500 }), args, key);
         case "file": {
           const file = await getArtifact(svc().artifacts(), person, p.orgId, needArgs(args, "file", "id").id);
-          return { file: asData(file), url: `${base}/files/${file.id}` };
+          return { ...fileOut(file, args.cursor), url: fileLink(p.orgId, file.id) };
         }
         case "file_versions":
           return one(
@@ -322,6 +411,8 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
         case "sandbox":
           await requirePermission(deps.db, p.userId, p.orgId, "read");
           return one(await getSandboxSettings(deps.db, p.orgId));
+        case "email_domain":
+          return one(await getOwnDomain(deps.db, p.userId, p.orgId));
       }
     },
   );
@@ -361,8 +452,8 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
     "work",
     {
       scope: "write",
-      title: "Change tasks and reminders",
-      description: `Tasks on the board and reminders, as ${p.personName}. task_id for every task action but create and from_message (message_id). create: title. comment: text. ask_agent: agent. check_criterion: criterion_id, done. audience: user_ids, or everyone. column_*: column_id, name, status (its stage), move_to on delete. project_*: project_id, name. remind: channel_id, at, text. cancel_reminder: id. delete needs confirm. The fields of each action go in fields, and describe_actions lists them.`,
+      title: "Change tasks, reminders and events",
+      description: `Tasks on the board, reminders and calendar events, as ${p.personName}. task_id for every task action but create and from_message (message_id). create: title. comment: text. ask_agent: agent. check_criterion: criterion_id, done. audience: user_ids, or everyone. column_*: column_id, name, status (its stage), move_to on delete. project_*: project_id, name. remind: channel_id, at, text. cancel_reminder: id. event_create: title, start, end. event_*: event_id. event_confirm, event_dismiss: a proposal's id. delete needs confirm. Each action's fields go in fields, listed by describe_actions.`,
       input: areaInput(WORK),
       readOnly: false,
       destructive: true,
@@ -385,9 +476,23 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
         "column_create",
         "project_create",
         "remind",
+        "event_create",
       ].includes(a);
       if (creates) needKey(args, a);
       const task = () => needArgs(args, a, "task_id").task_id;
+      const event = () => needArgs(args, a, "event_id").event_id;
+      const eventFields = {
+        description: args.text,
+        start: args.start,
+        end: args.end,
+        ...(args.start_date ? { allDay: true, startDate: args.start_date, endDate: args.end_date } : {}),
+        ...(args.start ? { allDay: false } : {}),
+        timezone: args.timezone,
+        location: args.location,
+        channelId: args.channel_id,
+        call: args.call,
+        rule: args.repeat,
+      };
       const audience = () =>
         args.everyone
           ? { mode: "everyone" as const }
@@ -397,7 +502,14 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
         return { ...(data && typeof data === "object" && !Array.isArray(data) ? data : { result: data }), ...extra };
       };
       return act(
-        { scope: "write", kind: "task", action: a, creates, fields: givenFields(args), key: args.idempotency_key },
+        {
+          scope: "write",
+          kind: a.startsWith("event_") ? "calendar" : "task",
+          action: a,
+          creates,
+          fields: givenFields(args),
+          key: args.idempotency_key,
+        },
         async () => {
           switch (a) {
             case "create": {
@@ -413,7 +525,7 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
                 parentIssueId: args.parent_id,
                 ...(args.user_ids || args.everyone ? { audience: audience() } : {}),
               });
-              return out(made, { url: `${base}/tasks/${made.number}` });
+              return out(made, { url: appPageLink(p.orgId, `/issues/${made.number}`) });
             }
             case "update":
               return out(
@@ -530,6 +642,42 @@ export function registerWorkTools(deps: AppsToolDeps, p: AppPrincipal, tool: Reg
             }
             case "cancel_reminder":
               return out(await cancelReminder(deps, p.userId, p.orgId, needArgs(args, a, "id").id));
+            case "event_create":
+              return out(
+                await createCalendarEvent(calendar(), p.userId, p.orgId, {
+                  ...eventFields,
+                  title: needArgs(args, a, "title").title,
+                  participants: args.participants ?? [],
+                }),
+              );
+            case "event_update":
+              return out(
+                await updateCalendarEvent(calendar(), p.userId, p.orgId, event(), {
+                  ...eventFields,
+                  title: args.title,
+                  participants: args.participants,
+                  scope: args.scope,
+                  occurrenceStart: args.occurrence_start,
+                }),
+              );
+            case "event_delete":
+              confirmed(args, "Deleting an event takes it off the calendar of everyone invited.");
+              await deleteCalendarEvent(calendar(), p.userId, p.orgId, event(), {
+                scope: args.scope,
+                occurrenceStart: args.occurrence_start,
+              });
+              return { id: event(), deleted: true };
+            case "event_respond":
+              return out(
+                await respondToEvent(calendar(), p.userId, p.orgId, event(), needArgs(args, a, "answer").answer),
+              );
+            case "event_confirm":
+              return out(await confirmCalendarProposal(calendar(), p.userId, p.orgId, needArgs(args, a, "id").id));
+            case "event_dismiss": {
+              const { id } = needArgs(args, a, "id");
+              await dismissCalendarProposal(calendar(), p.userId, p.orgId, id);
+              return { id, dismissed: true };
+            }
           }
         },
       );

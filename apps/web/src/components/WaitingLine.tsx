@@ -7,7 +7,7 @@ import {
   waitingOpen,
 } from "@agenteschat/client/lib/waiting";
 import { Button, Icon } from "@agenteschat/ui";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useNotificationHref } from "@/components/NotificationOpen";
 import { useOrg } from "@/components/org-context";
@@ -15,6 +15,7 @@ import { WaitMark } from "@/components/RequestCard";
 import { useDockState, useRequestDock } from "@/components/RequestDock";
 import { useDirectory } from "@/hooks/useDirectory";
 import { TYPED_VALUES } from "@/i18n";
+import { Trans } from "@/i18n/Trans";
 import { inPlaceClick } from "@/lib/navigate";
 
 /** The source is separate from the decision. Only the card in front reads its thread. */
@@ -24,7 +25,8 @@ export function ApprovalSource({ item, onSee }: { item: ConversationApproval; on
   const dock = useDockState(useRequestDock());
   const origin = useWaitOrigin(org.id, dock.front === item.review.id ? item : undefined, t("threads.dm"));
   const href = useNotificationHref();
-  const label = item.fromThread ? t("threads.open") : t("ask.bar.see");
+  // Beside the card's own "See details": the link says what it opens.
+  const label = item.fromThread ? t("threads.open") : t("followUps.see");
   return (
     <a
       className="wait-review__thread"

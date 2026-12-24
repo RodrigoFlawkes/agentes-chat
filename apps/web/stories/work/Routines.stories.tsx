@@ -15,12 +15,12 @@ export default meta;
 const path = `/org/${ORG_ID}/routines`;
 const page = () => within(document.body);
 
-/** Scheduled, event-driven and paused routines in one list. */
+/** Scheduled, event-driven and paused routines in one list, the calendar page's other half. */
 export const List: StoryObj = screen(path);
 
 /**
- * A member whose roles give no extra rights, on routines others made: no New routine, and each row read only (no
- * switch, no Run now), as the server says with `canManage`.
+ * A member whose roles give no extra rights, on routines others made: no Create, and each one's details read only, as
+ * the server says with `canManage`.
  */
 export const MemberWithoutExtraRights: StoryObj = screen(path, {
   state: (s) => {
@@ -33,11 +33,27 @@ export const MemberWithoutExtraRights: StoryObj = screen(path, {
   },
 });
 
+/** The computer is there and the agent's AI can't run on it: the row's chip says that, not that it waits for the computer. */
+export const AiCannotRun: StoryObj = screen(path, {
+  prepare: (api) => {
+    const list = api.routines.list;
+    api.routines.list = async (orgId) =>
+      (await list(orgId)).map((r) => ({
+        ...r,
+        active: true,
+        state: "waiting_computer",
+        waitingFor: { machineId: "mac-1", machineName: "Studio Mac", since: new Date().toISOString(), ai: true },
+      }));
+  },
+});
+
 type Context = { loaded: Record<string, unknown> };
 
 async function openNew(context: Context) {
   const { t } = storyI18n(context);
-  const [button] = await page().findAllByRole("button", { name: t("routines.new") }, { timeout: 5000 });
+  // On a phone the button is a plus alone, named by what it makes.
+  const create = (name: string) => [t("calendar.create"), t("routines.new")].includes(name);
+  const [button] = await page().findAllByRole("button", { name: create }, { timeout: 5000 });
   await userEvent.click(button as HTMLElement);
   await expect(await page().findByRole("dialog", {}, { timeout: 5000 })).toBeVisible();
 }

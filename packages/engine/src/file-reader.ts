@@ -2,6 +2,7 @@ import { inflateSync } from "node:zlib";
 import { PDF_MEDIA_TYPE, type ToolImage } from "@agenteschat/providers";
 import { MODEL_IMAGE_BYTES, sniffModelImage } from "./avatars";
 import { decodeXmlEntities, formatBytes, tableToCsv, textOfBytes } from "./format";
+import { imageSize } from "./image-size";
 import { untrustedBlock } from "./untrusted";
 import { inflateZipEntry, listZip, type ZipListing } from "./zip";
 
@@ -13,6 +14,12 @@ import { inflateZipEntry, listZip, type ZipListing } from "./zip";
 
 /** A file past this is never read whole to be shown: a note says so. */
 export const MODEL_FILE_READ_BYTES = 50_000_000;
+/** The longest side a picture shown to an AI may have (Anthropic refuses the whole request past it). */
+const MODEL_IMAGE_SIDE = 8_000;
+/** The copy made of a picture past either limit: its longest side, the most a request with many pictures takes. */
+const SMALLER_SIDE = 2_000;
+/** Bigger pictures aren't decoded here: their pixels alone would take hundreds of MB. */
+const DECODE_PIXELS = 50_000_000;
 /** The biggest PDF shown at once: its base64 fits a computer's 8 MB frame (`MAX_FRAME_BYTES`) with room to spare. */
 export const MODEL_PDF_BYTES = 5_000_000;
 /** The most pages a PDF shown at once may have (Anthropic's limit per request). */
@@ -129,14 +136,16 @@ export function readForModel(file: { name: string; contentType: string; bytes: U
   const size = formatBytes(bytes.byteLength);
   const picture = sniffModelImage(bytes);
   if (picture) {
-    if (bytes.byteLength <= MODEL_IMAGE_BYTES) {
+    const px = imageSize(bytes);
+    const tooWide = px !== null && Math.max(px.width, px.height) > MODEL_IMAGE_SIDE;
+    if (bytes.byteLength <= MODEL_IMAGE_BYTES && !tooWide) {
       return {
         images: [{ mediaType: picture, data: Buffer.from(bytes).toString("base64") }],
         note: "It is a picture: shown to you with this result.",
       };
     }
     return {
-      note: `It is a picture of ${size}, past the ${formatBytes(MODEL_IMAGE_BYTES)} an AI is shown at once, so it can't be shown to you here. Tell the person exactly that: a screenshot or a smaller copy of it would go through. ${WITH_COMPUTER}`,
+      note: `It is a picture of ${tooWide ? `${px.width} × ${px.height} pixels, past the ${MODEL_IMAGE_SIDE} a side` : `${size}, past the ${formatBytes(MODEL_IMAGE_BYTES)}`} an AI is shown at once, so it can't be shown to you here. Tell the person exactly that: a screenshot or a smaller copy of it would go through. ${WITH_COMPUTER}`,
     };
   }
   if (isPdf(bytes)) {
@@ -177,6 +186,23 @@ export function readForModel(file: { name: string; contentType: string; bytes: U
   };
 }
 
+let decoding: Promise<unknown> = Promise.resolve();
+
+/** A picture's smaller copy, one at a time (each takes 4 bytes a pixel while it decodes); null when none can be made. */
+function smallerPicture(bytes: Uint8Array): Promise<Uint8Array | null> {
+  const made = decoding.then(() =>
+    new Bun.Image(bytes, { maxPixels: DECODE_PIXELS })
+      .resize(SMALLER_SIDE, SMALLER_SIDE, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 85 })
+      .bytes(),
+  );
+  decoding = made.catch(() => undefined);
+  return made.then(
+    (small) => (small.byteLength <= MODEL_IMAGE_BYTES ? small : null),
+    () => null,
+  );
+}
+
 /** A PDF's text, page by page, as far as `PDF_TEXT_PAGES` and `PDF_TEXT_MS` go: "" when none can be read (a scan). */
 export async function pdfText(bytes: Uint8Array): Promise<{ text: string; pages: number; read: number }> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -212,10 +238,19 @@ export async function pdfText(bytes: Uint8Array): Promise<{ text: string; pages:
 
 /**
  * `readForModel` with a PDF's own text read out of it: beside a PDF shown as itself, for the connections that take no
- * PDFs (`ToolImage.text`), and in place of one too big to show, for every AI.
+ * PDFs (`ToolImage.text`), and in place of one too big to show, for every AI. A picture too big to show is shown as a
+ * smaller copy of it.
  */
 export async function openForModel(file: { name: string; contentType: string; bytes: Uint8Array }): Promise<ModelFile> {
   const read = readForModel(file);
+  if (!read.images && sniffModelImage(file.bytes)) {
+    const small = await smallerPicture(file.bytes);
+    if (!small) return read;
+    return {
+      images: [{ mediaType: "image/webp", data: Buffer.from(small).toString("base64") }],
+      note: `It is a picture too big to show as it is (${formatBytes(file.bytes.byteLength)}): a smaller copy of it, at most ${SMALLER_SIDE} pixels a side, is shown to you with this result. If the answer hangs on a detail too small to read in it, say so: a picture of that part alone would show it.`,
+    };
+  }
   if (!isPdf(file.bytes)) return read;
   const { text, pages, read: pagesRead } = await pdfText(file.bytes);
   if (!text) return read;

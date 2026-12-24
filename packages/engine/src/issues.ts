@@ -8,6 +8,7 @@ import {
   eq,
   inArray,
   isNull,
+  notInArray,
   or,
   rowsOf,
   type SQL,
@@ -433,7 +434,8 @@ async function agentReaches(db: Database, actor: AgentActor, orgId: string, t: T
     return row?.yes === true || row?.yes === "t";
   }
   const channelId = t.channelId as string;
-  if ((await agentSearchChannels(db, orgId, actor.agentId, actor.channelId)).includes(channelId)) return true;
+  if ((await agentSearchChannels(db, orgId, actor.agentId, actor.channelId, actor.runId)).includes(channelId))
+    return true;
   // In a task's conversation, an agent of the place it's tied to reads what's tied there (a step made here). One
   // assigned from outside reaches its own task only.
   const [sibling] = await db
@@ -1159,25 +1161,52 @@ export async function getIssueDetail(
   return { ...view, subIssues };
 }
 
+export interface IssueFilters {
+  q?: string;
+  /** Only the open tasks with this title, whatever its case, accents and punctuation. */
+  openTitle?: string;
+  status?: IssueStatus;
+  columnId?: string;
+  /** Only the tasks this person or agent is on, alone or with others. */
+  assignee?: WorkActor;
+  parentIssueId?: string;
+  /** Only that project's tasks; `none`: the ones with no project. */
+  projectId?: string;
+  limit?: number;
+}
+
+const foldedTitle = (title: SQL) =>
+  sql`btrim(regexp_replace(lower(search_fold(${title})), '[[:punct:][:space:]]+', ' ', 'g'))`;
+
+/** The most tasks one list reads. */
+const MAX_LISTED = 500;
+
 /** Issues the actor can see, open first then by most recent update. */
-export async function listIssues(
+export async function listIssues(db: Database, actor: IssueActor, orgId: string, filters: IssueFilters = {}) {
+  return views(db, (await visibleIssues(db, actor, orgId, filters)).rows, readerOf(actor));
+}
+
+/** `size` of those from `offset`, with how many there are in all (`more`: past what one list reads). */
+export async function pageOfIssues(
   db: Database,
   actor: IssueActor,
   orgId: string,
-  filters: {
-    q?: string;
-    status?: IssueStatus;
-    columnId?: string;
-    /** Only the tasks this person or agent is on, alone or with others. */
-    assignee?: WorkActor;
-    parentIssueId?: string;
-    /** Only that project's tasks; `none`: the ones with no project. */
-    projectId?: string;
-    limit?: number;
-  } = {},
-): Promise<IssueView[]> {
+  filters: IssueFilters,
+  { offset, size }: { offset: number; size: number },
+) {
+  const { rows, more } = await visibleIssues(db, actor, orgId, { ...filters, limit: MAX_LISTED });
+  return { list: await views(db, rows.slice(offset, offset + size), readerOf(actor)), total: rows.length, more };
+}
+
+async function visibleIssues(
+  db: Database,
+  actor: IssueActor,
+  orgId: string,
+  filters: IssueFilters,
+): Promise<{ rows: IssueRow[]; more: boolean }> {
   await requireOrgMember(db, actor, orgId);
   const q = filters.q?.trim();
+  const limit = Math.min(MAX_LISTED, filters.limit ?? 200);
   const columns = filters.columnId ? await boardColumns(db, orgId) : [];
   const column = columns.find((c) => c.id === filters.columnId);
   if (filters.columnId && !column) throw new ValidationError("That column does not exist");
@@ -1211,11 +1240,18 @@ export async function listIssues(
               /^#?\d+$/.test(q) ? eq(issues.number, Number(q.replace("#", ""))) : undefined,
             )
           : undefined,
+        filters.openTitle
+          ? and(
+              notInArray(issues.status, ["done", "canceled"]),
+              sql`${foldedTitle(sql`${issues.title}`)} = ${foldedTitle(sql`${filters.openTitle}::text`)}`,
+            )
+          : undefined,
       ),
     )
-    .orderBy(sql`${issues.status} in ('done', 'canceled')`, desc(issues.updatedAt))
-    .limit(Math.min(500, filters.limit ?? 200));
-  if (actor.type === "person") return views(db, rows, actor.userId);
+    .orderBy(sql`${issues.status} in ('done', 'canceled')`, desc(issues.updatedAt), desc(issues.number))
+    .limit(limit);
+  const more = rows.length === limit;
+  if (actor.type === "person") return { rows, more };
   const person = await runReader(db, orgId, actor);
   const shared = person
     ? await seenByConversation(
@@ -1227,7 +1263,7 @@ export async function listIssues(
     : new Set<string>();
   const visible: IssueRow[] = [];
   for (const r of rows) if (shared.has(r.id) || (await agentReaches(db, actor, orgId, r))) visible.push(r);
-  return views(db, visible);
+  return { rows: visible, more };
 }
 
 /** Mirrors `GITHUB_LINK`, packages/client/src/lib/github-link.ts. */

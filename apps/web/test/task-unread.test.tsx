@@ -3,7 +3,7 @@ import { setupDom } from "@agenteschat/ui/testing/dom";
 
 setupDom();
 
-import type { Message } from "@agenteschat/client";
+import { type Message, THREAD_READ_REFRESH_MS } from "@agenteschat/client";
 import { ISSUES_VIEW_DEFAULT } from "@agenteschat/client/lib/issues-view";
 import { applyStyles, styleOf } from "@agenteschat/ui/testing";
 import { act, cleanup, fireEvent } from "@testing-library/react";
@@ -99,6 +99,7 @@ describe("mentions of me in a task's conversation (ADR 0145)", () => {
     expect(pane?.classList.contains("thread-panel")).toBe(true);
     expect(pane?.previousElementSibling?.classList.contains("thread-panel__scrim")).toBe(true);
     expect(marked).toContain(at.rootId);
+    await act(() => Bun.sleep(THREAD_READ_REFRESH_MS));
     await settle(6);
     expect(mentionsIn(tasksRow())).toBeNull();
     expect(document.querySelector(".task-talk__toggle")?.hasAttribute("data-unread")).toBe(false);

@@ -107,7 +107,7 @@ const Thread = z
     }),
     unread: z.number().int().openapi({
       description:
-        "Replies you haven't read in a thread you follow (0 otherwise), at most 100: not yours, not moved in from the channel, after your read of the thread (`POST …/read`, or your joining its channel). Left out of `thread.updated` events.",
+        "Replies you haven't read in a thread you follow, else those that mention you, at most 100: not yours, not moved in from the channel, after your read of the thread (`POST …/read`, or your joining its channel). Left out of `thread.updated` events.",
     }),
     mission: z
       .object({
@@ -352,8 +352,9 @@ export function threadRoutes(deps: AppDeps) {
       path: "/organizations/{orgId}/unread-threads/read",
       tags,
       security,
-      summary: 'Mark every thread you follow read up to now ("Marcar tudo como lido")',
-      description: "The threads the unread-threads count counts. Your devices hear `thread.read` for each one.",
+      summary: 'Mark every thread you follow and every task\'s conversation read up to now ("Marcar tudo como lido")',
+      description:
+        "The threads the unread-threads count counts and the tasks unread-tasks lists. Your devices hear `thread.read` for each one.",
       request: { params: OrgParams, body: body(z.object({})) },
       responses: { 200: json(z.object({ count: z.number().int() })), ...errors },
     }),

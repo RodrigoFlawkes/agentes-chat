@@ -7,8 +7,9 @@ import { webAddress } from "../browser/handoff";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../tools/types";
 import { hostOf } from "../vault/views";
 import { WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from "../web-tools";
-import { callAskBehind } from "./asked";
+import { askedBeforeGuest, callAskBehind } from "./asked";
 import { outsideMeetingOf } from "./calls";
+import { guestHere } from "./seats";
 import { callOfRun } from "./tools";
 
 const { agentQuestions, agentRuns, approvals, browserHandoffs, users } = schema;
@@ -23,6 +24,29 @@ type RunContext = Pick<ToolContext, "db" | "orgId" | "agentId" | "runId" | "trig
 const runs = new Map<string, { sent: VoiceAgentNow; next: VoiceAgentNow; timer?: ReturnType<typeof setTimeout> }>();
 const RUNS_MAX = 2000;
 
+/**
+ * Tells the call what the agent's work there is on (`run`; null: work nobody asked in it). While a guest hears the call,
+ * nothing of what was asked before they came, and never the words of what it waits on. The work never waits on the
+ * voice service hearing it.
+ */
+export async function tellNow(
+  deps: { db: Executor; voice: Voice },
+  at: { orgId: string; agentId: string; callId: string },
+  run: { orgId: string; agentId: string; triggerMessageId: string } | null,
+  now: VoiceAgentNow,
+  clock = new Date(),
+) {
+  let { step, page, paused } = now;
+  if (step || page) if (await askedBeforeGuest(deps.db, at.callId, run, clock)) step = page = undefined;
+  if (paused?.text && (await guestHere(deps.db, at.callId, clock))) paused = { ...paused, text: null };
+  const told: VoiceAgentNow = {
+    ...(step === undefined ? {} : { step }),
+    ...(page === undefined ? {} : { page }),
+    ...(paused === undefined ? {} : { paused }),
+  };
+  if (Object.keys(told).length) void deps.voice.agentNow(at.orgId, at.callId, at.agentId, told).catch(() => {});
+}
+
 /** Tells the voice service what changed in the work of a run that was asked for in a live call. */
 async function tell(voice: Voice, ctx: RunContext, now: VoiceAgentNow) {
   if (!ctx.runId) return;
@@ -34,7 +58,7 @@ async function tell(voice: Voice, ctx: RunContext, now: VoiceAgentNow) {
   runs.set(ctx.runId, run);
   Object.assign(run.next, now);
   if (run.timer) return;
-  const send = () => {
+  const send = async () => {
     run.timer = undefined;
     const { sent, next } = run;
     const changed: VoiceAgentNow = {
@@ -43,10 +67,11 @@ async function tell(voice: Voice, ctx: RunContext, now: VoiceAgentNow) {
     };
     if (Object.keys(changed).length === 0) return;
     Object.assign(sent, changed);
-    run.timer = setTimeout(send, CALL_NOW_EVERY_MS);
-    void voice.agentNow(ctx.orgId, callId, ctx.agentId, changed).catch(() => {});
+    run.timer = setTimeout(() => void send().catch(() => {}), CALL_NOW_EVERY_MS);
+    const { db, orgId, agentId, triggerMessageId } = ctx;
+    await tellNow({ db, voice }, { orgId, agentId, callId }, { orgId, agentId, triggerMessageId }, changed);
   };
-  send();
+  await send();
 }
 
 /** What each verb of a screen's tools does, by the step's `do` or the tool's own name (`browser_click`). */
@@ -95,7 +120,10 @@ function stepOf(tool: ToolDefinition, input: Record<string, unknown>, page: stri
   if (!act) {
     if (tool.connectionId) return undefined;
     if (tool.name === WEB_SEARCH_TOOL) return "Searching the web";
-    const site = tool.name === WEB_FETCH_TOOL && hostIn(input.url);
+    if (tool.name !== WEB_FETCH_TOOL) return undefined;
+    const pages = Array.isArray(input.urls) ? input.urls : [];
+    if (pages.length > 1) return `Reading ${pages.length} web pages`;
+    const site = hostIn(input.url ?? pages[0]);
     return site ? `Reading a page in ${site}` : undefined;
   }
   if (act.kind === "connector") return `${act.text}: ${tool.name.replace(/[_-]+/g, " ").trim()}`;
@@ -230,5 +258,5 @@ export async function callPauseChanged(
   const id = await callOfRun(deps.db, run);
   if (!id || (await outsideMeetingOf(deps.db, { id, orgId: run.orgId }))) return;
   const paused = await pausedWork(deps.db, { id, orgId: run.orgId }, run);
-  await deps.voice.agentNow(run.orgId, id, run.agentId, { paused });
+  await tellNow(deps, { ...run, callId: id }, run, { paused });
 }

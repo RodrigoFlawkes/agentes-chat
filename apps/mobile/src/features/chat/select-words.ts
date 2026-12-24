@@ -1,5 +1,5 @@
 import { parseMarkdown, plainInline } from "@agenteschat/ui/markdown";
-import { type Block, blockGap, blocksOf, type Inline, TEXT_RHYTHM } from "./logic";
+import { type Block, blockGap, blocksOf, type Inline, PAGE_TEXT_RHYTHM, TEXT_RHYTHM } from "./logic";
 
 /**
  * "Select text" in a message's menu (ADR 0310, addendum of 2026-12-16): the message alone in a sheet, its words drawn
@@ -66,18 +66,22 @@ type Shape = Omit<WordsParagraph, "start" | "end" | "gap">;
 
 const BODY: Shape = { indent: 0, line: "body" };
 
-/** A message's words as the sheet's text view draws them: one text, its runs and its paragraphs. */
-export function selectWordsOf(body: string): SelectWords {
+/**
+ * A message's words as the sheet's text view draws them: one text, its runs and its paragraphs, with a page's room
+ * between them when the conversation is one (`isPage`).
+ */
+export function selectWordsOf(body: string, page = false): SelectWords {
   const out: SelectWords = { text: "", runs: [], paragraphs: [] };
-  addBlocks(out, blocksOf(body), 0);
+  addBlocks(out, blocksOf(body), 0, page);
   return out;
 }
 
 /** `blocks` one after the other, the first `first` points under what came before (nothing above the text's first). */
-function addBlocks(out: SelectWords, blocks: Block[], first: number) {
+function addBlocks(out: SelectWords, blocks: Block[], first: number, page: boolean) {
+  const rhythm = page ? PAGE_TEXT_RHYTHM : TEXT_RHYTHM;
   blocks.forEach((b, i) => {
     const before = blocks[i - 1];
-    const gap = before ? blockGap(before.kind, b.kind) : first;
+    const gap = before ? blockGap(before.kind, b.kind, page) : first;
     switch (b.kind) {
       case "paragraph":
         write(out, gap, BODY, () => spans(out, b.inline, {}));
@@ -104,7 +108,7 @@ function addBlocks(out: SelectWords, blocks: Block[], first: number) {
         return;
       case "table":
         [b.header, ...b.rows].forEach((row, r) => {
-          write(out, r === 0 ? gap : TEXT_RHYTHM.item, BODY, () =>
+          write(out, r === 0 ? gap : rhythm.item, BODY, () =>
             row.forEach((cell, c) => {
               if (c > 0) mark(out, WORDS_CELL_GAP, { tone: "faint" });
               spans(out, cell, r === 0 ? { bold: true } : {});
@@ -115,7 +119,7 @@ function addBlocks(out: SelectWords, blocks: Block[], first: number) {
       case "details":
         write(out, gap, BODY, () => spans(out, b.summary, { bold: true }));
         // Open here: its words under its summary, as the conversation shows them once tapped.
-        addBlocks(out, blocksOf(b.body), TEXT_RHYTHM.intoList);
+        addBlocks(out, blocksOf(b.body), rhythm.intoList, page);
         return;
     }
   });

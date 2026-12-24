@@ -108,6 +108,7 @@ import { AppControl } from "./apps";
 import { BrainManager, readyRoom } from "./brain";
 import { CodexAppServers } from "./brain-codex-app";
 import { reclaimIdleCli } from "./brain-route";
+import { VoiceBrains } from "./brain-voice";
 import { BrowserManager } from "./browser";
 import {
   ensureBrowserBindPolicy,
@@ -195,13 +196,14 @@ import { fullDiskAccess, PERMISSION_NEEDS_FILE, PermissionNeeds, screenAllowed, 
 import { type DeviceGrant, devicePair, type FetchFn, LINK_CODE, PairingError, uniqueWorkspace } from "./pairing";
 import { ackPark, takePark } from "./park";
 import { ParkedClis, parkedClis } from "./parked-clis";
-import { agentId8, agentWorkspace } from "./paths";
+import { agentWorkspace } from "./paths";
 import { iphonesWifiFileOf, PhoneManager, type PhoneManagerOptions } from "./phones";
 import { agentSecrets, secretValue } from "./secrets";
 import { AGENTS_CGROUP, systemdBooted } from "./service";
 import {
   ensureSingleShared,
   ensureSystemShared,
+  orgShared,
   SHARED_FIX_MS,
   SHARED_SIZE_MS,
   type SharedSpec,
@@ -373,7 +375,11 @@ export function configFromGrant(
     exec: tools.commands,
     ...(grant.org.id ? { orgId: grant.org.id } : {}),
     ...(grant.org.name ? { orgName: grant.org.name } : {}),
-    access: same && prev?.access ? prev.access : { folders: [], tools },
+    // A desktop turned off before pairing (the installer's `--no-pair --no-desktop`) stays off.
+    access:
+      same && prev?.access
+        ? prev.access
+        : { folders: [], tools: prev?.access?.tools.desktop === false ? { ...tools, desktop: false } : tools },
     ...(same && prev?.services?.length ? { services: prev.services } : {}),
     ...(same && prev?.paused ? { paused: prev.paused } : {}),
   };
@@ -437,6 +443,8 @@ interface Session {
   workspaceReal: string;
   tasks: TaskManager;
   brains: BrainManager;
+  /** The agents speaking in live calls. */
+  voice: VoiceBrains;
   /** System mode: the CLIs of Claude sign-ins several agents share, run by root. */
   accountBrains: AccountBrains | null;
   codexApp: CodexAppServers;
@@ -470,6 +478,7 @@ export interface DaemonOptions {
   /** How this runner starts itself (default: this process; compiled or runtime + script). */
   self?: { command: string[]; compiled: boolean };
   /** Tests. */
+  appCommand?: string[];
   dial?: Dial;
   fetch?: FetchFn;
   /** Tests: an address observation without network or a real agent process. */
@@ -541,6 +550,11 @@ export interface DaemonOptions {
    * (`CliCopies`, ADR 0228 §6): on for the runner people run (`main.ts`), off in tests unless they ask.
    */
   cliCopies?: boolean | Partial<CliCopiesOptions>;
+  /**
+   * The service's runner: the desktop switch comes on by itself (`desktopsOutOfBox`), and where this answers true the
+   * runner installs the desktops' missing packages itself.
+   */
+  installDesktops?: () => boolean;
   /**
    * Where tasks read their room (`TaskManagerOptions.room`; system mode tells its workers to read it too): the machine's
    * own for the runner people run (`main.ts`), none in tests unless they ask, so a busy test machine decides nothing.
@@ -987,7 +1001,7 @@ export class RunnerDaemon implements RequestObserver {
   /** Who stays on which sign-in: nobody while that login may not run, so no idle CLI is left on its store. */
   private keepHosted(agents: readonly MachineAgent[]) {
     const ready = this.sharedLoginTurnsReady;
-    const hosted = this.session?.accountBrains?.brains;
+    const hosted = this.session?.accountBrains;
     for (const a of agents) hosted?.keepAccount(ready ? (a.account ?? null) : null, ready ? a.accounts : [], a.id);
   }
 
@@ -1648,7 +1662,9 @@ export class RunnerDaemon implements RequestObserver {
       config.mode === "system"
         ? this.opts.workers
           ? undefined
-          : systemShared(config.managedBy === "host" ? agentId8(config.machineId) : undefined)
+          : config.managedBy === "host"
+            ? orgShared(home, config.machineId)
+            : systemShared()
         : null;
     this.shared = this.prepareShared(workspaceReal, sharedSpec);
     this.sharedGroup = sharedSpec && this.shared ? { path: this.shared, group: sharedSpec.group } : null;
@@ -1702,6 +1718,7 @@ export class RunnerDaemon implements RequestObserver {
       readyRoom,
       log,
     });
+    const voice = new VoiceBrains({ root: path.join(home, "voice-brains"), accounts: this.accounts, log });
     const codexRuns = new Map<string, McpTaskInfo>();
     // Codex turns on long-lived app-servers (live steering); `codex exec` where they can't run.
     const codexApp = new CodexAppServers({
@@ -1758,10 +1775,12 @@ export class RunnerDaemon implements RequestObserver {
     // §3). System mode: each agent's worker serves it as the agent's own user.
     // The person's apps (ADR 0258): only where agents work as the person's own user.
     const apps = new AppControl({
+      ...(this.opts.appCommand ? { command: this.opts.appCommand, platform: this.opts.platform } : {}),
       home,
       log,
       systemMode: config.mode === "system",
-      ...(config.managedBy === "desktop"
+      // The desktop also runs local server homes marked "host". Only app mode has a dialog.
+      ...(this.opts.mode === "app"
         ? { needs: (p, trigger, agentId) => void this.permissionNeeds.add(p, trigger, agentId) }
         : {}),
       onChange: () => this.queueStatus(),
@@ -1907,8 +1926,11 @@ export class RunnerDaemon implements RequestObserver {
         ...(config.managedBy === "host" || (this.opts.workers && !check)
           ? {}
           : {
-              prepareExisting: (existing: AgentUser[], signal: AbortSignal) =>
-                prepareAgentsInBackground(existing, prepareInBackground, policy, log, { signal }),
+              prepareExisting: (
+                existing: AgentUser[],
+                signal: AbortSignal,
+                onFailed: (agentId: string, err: unknown) => void,
+              ) => prepareAgentsInBackground(existing, prepareInBackground, policy, log, { signal, onFailed }),
             }),
         stopAccountScopes: (uid) => this.accountUsers?.stopScopes(uid),
         ...(this.opts.workers || !rootlessContainers()
@@ -2039,6 +2061,7 @@ export class RunnerDaemon implements RequestObserver {
       gitCache: path.join(home, "git-cache"),
       tasks,
       brains,
+      voice,
       ...(accountBrains ? { accountBrains } : {}),
       // System mode: root runs only the CLIs of sign-ins several agents share; the others are their workers'.
       // Idle CLIs first (they restart in seconds), then idle Codex app-servers (their threads resume), then idle
@@ -2051,7 +2074,7 @@ export class RunnerDaemon implements RequestObserver {
       ...(callPriority ? { callWork: (agentId) => callPriority.hold(agentId) } : {}),
       warmBrain: supervisor
         ? async (spare) => accountBrains?.warm(spare) || supervisor.warmBrain(spare)
-        : async (spare) => brains.warm(spare),
+        : async (spare) => brains.warm(spare) || voice.warm(spare),
       codex: { runnerHome: home, mcp: mcpCommand, runs: codexRuns, app: codexApp },
       paused: () => this.stopping || this.pauseState().paused,
       setPause: (paused, until, by) => (paused ? this.pause(until, by) : this.resume()),
@@ -2109,17 +2132,23 @@ export class RunnerDaemon implements RequestObserver {
     this.accounts.refresh(true).catch(() => undefined);
     /** The accounts and usage the last `hello` carried (JSON). */
     let told: string | undefined;
+    /** The agents whose worker can't start, as the last `hello` said them (JSON). */
+    let toldFailed: string | undefined;
     const connection = new RunnerConnection({
       url: connectUrl(config.server),
       token: config.token,
       info: () => {
+        this.desktopsOutOfBox();
         const accounts = this.accounts.snapshot();
         const usage = this.ownUsage();
         told = JSON.stringify([accounts, usage]);
         const phones = this.phones?.list();
         if (phones) this.toldPhones = JSON.stringify(phones);
         const toolchains = this.toolchains?.get();
+        const workersFailed = supervisor?.workersFailed();
+        toldFailed = JSON.stringify(workersFailed);
         return {
+          ...(workersFailed ? { workersFailed } : {}),
           ...(phones ? { phones } : {}),
           ...(toolchains ? { toolchains } : {}),
           permissions: this.permissionNeeds.list(),
@@ -2186,6 +2215,8 @@ export class RunnerDaemon implements RequestObserver {
         this.flushDecisions();
         this.permissionNeeds.flush();
         this.permissionNeeds.start();
+        const failed = supervisor?.workersFailed();
+        if (failed && JSON.stringify(failed) !== toldFailed) this.send({ type: "workers.changed", failed });
         this.syncLogo(config);
         this.executorsChanged();
         this.sayDevice();
@@ -2219,6 +2250,7 @@ export class RunnerDaemon implements RequestObserver {
       workspaceReal,
       tasks,
       brains,
+      voice,
       accountBrains,
       codexApp,
       mcp,
@@ -2589,7 +2621,8 @@ export class RunnerDaemon implements RequestObserver {
     await s.supervisor?.close();
     s.tasks.close();
     s.brains.close();
-    s.accountBrains?.brains.close();
+    s.voice.close();
+    s.accountBrains?.close();
     this.parkedClis?.clear();
     s.codexApp.close();
     await s.browser.close().catch(() => undefined);
@@ -2769,10 +2802,30 @@ export class RunnerDaemon implements RequestObserver {
     return now;
   }
 
+  /**
+   * The agents' desktops out of the box: their packages installed by the runner where it can (`installMissing`), and
+   * the desktop switch on once they run, unless the person turned it off (`tools disable desktop`, the installer's
+   * `--no-desktop`), which also keeps the runner from installing them.
+   */
+  private desktopsOutOfBox() {
+    const chosen = this.stored?.access?.tools.desktop;
+    if (!this.opts.installDesktops || chosen === false) return;
+    if (this.desktops.info().available) {
+      if (chosen === undefined) this.writeAccess(setTool(this.access(), "desktop", true));
+    } else if (this.opts.installDesktops()) {
+      this.desktops
+        .installMissing(() => this.screensLook())
+        .catch((e) =>
+          this.opts.log(`installing the agents' desktops failed: ${e instanceof Error ? e.message : String(e)}`),
+        );
+    }
+  }
+
   /** The desktops became available (or not) since `hello`: a new one tells the server, which reads them nowhere else. */
   private screensLook() {
     const s = this.session;
     if (!s || this.toldScreens === "") return;
+    this.desktopsOutOfBox();
     const now = JSON.stringify({ desktop: this.desktops.info(), desktopUse: s.desktopUse.info() });
     if (now === this.toldScreens) return;
     this.opts.log("the agents' desktops changed on this computer: connecting again to say so");
@@ -2883,7 +2936,7 @@ export class RunnerDaemon implements RequestObserver {
       const deleted = new Set(Array.isArray(deletedIds) ? deletedIds : []);
       const hosted = this.session?.accountBrains;
       this.keepHosted(list);
-      for (const id of gone) hosted?.brains.keepAccount(null, [], id);
+      for (const id of gone) hosted?.keepAccount(null, [], id);
       for (const u of users) {
         const clear = deleted.has(u.id) && !here.has(u.id) && !this.swept.has(u.id);
         if (!clear && !gone.includes(u.id)) continue;

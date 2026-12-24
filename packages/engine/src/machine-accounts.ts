@@ -49,6 +49,7 @@ import {
   SHARED_OPENCODE_PROTOCOL,
   sharedLoginRefused,
   sharedLoginStarting,
+  signInRefusal,
   TOKEN_RECHECK_MS,
   USAGE_PROBE_KINDS,
 } from "@agenteschat/adapters";
@@ -93,7 +94,7 @@ import {
 
 export * from "./ai-accounts/name";
 
-import { accountDisplayName, defaultAccountLabel, isDefaultAccountLabel } from "./ai-accounts/name";
+import { accountDisplayName, defaultAccountLabel, isNamedAccount } from "./ai-accounts/name";
 import { accountPersonOf, accountServesSql, loginPermissions, managesAccount } from "./ai-accounts/serves";
 import { type AudienceFields, audienceOf } from "./audience";
 import { recordAudit } from "./audit";
@@ -161,7 +162,7 @@ export interface MachineAccountView {
   id: string;
   kind: AccountKind;
   label: string;
-  /** Its owner gave it its name (`isDefaultAccountLabel`): else the apps show it by its email. */
+  /** Its owner gave it its name (`isNamedAccount`): else the apps show it by its email. */
   named: boolean;
   /** Its owner's eyes only. */
   email: string | null;
@@ -278,6 +279,17 @@ export interface MachineAccountHubDeps extends MachineAccountDeps {
   };
 }
 
+/** What the apps are told when a computer refuses to start a sign-in, by why (`signInRefusal`). */
+const SIGN_IN_REFUSED: Readonly<Record<NonNullable<ReturnType<typeof signInRefusal>>, string>> = {
+  missing: "account.cli_missing",
+  no_link: "account.cli_no_link",
+  offline: "account.cli_offline",
+  hash_mismatch: "account.cli_hash_mismatch",
+  no_build: "account.cli_no_build",
+  disk_full: "account.cli_disk_full",
+  failed: "account.cli_not_fetched",
+};
+
 const kindOf = (row: Pick<MachineAccountRow, "kind">): AccountKind =>
   isAccountKind(row.kind) ? row.kind : "claude_code";
 
@@ -336,7 +348,7 @@ function accountView(
     id: row.id,
     kind: kindOf(row),
     label: row.label,
-    named: !isDefaultAccountLabel(kindOf(row), row.label, row.provider),
+    named: isNamedAccount(row),
     email: mine ? row.email : null,
     plan: row.plan,
     status: statusOf(row.status),
@@ -1013,6 +1025,7 @@ async function settleAccount(
         keyHint,
         ...state,
         label,
+        named: sibling?.named ?? false,
         ...(sibling ? loginPermissions(sibling) : {}),
         shared,
         ...usage,
@@ -1214,6 +1227,7 @@ export async function syncMachineAccounts(
           .values({
             ...candidate,
             label: same?.label ?? defaultAccountLabel(a.kind, await takenLabels(tx, orgId, owner, a.id), provider),
+            named: same?.named ?? false,
             ...(same ? loginPermissions(same) : {}),
             email: a.email ?? null,
             plan: a.plan ?? null,
@@ -2201,6 +2215,15 @@ export async function beginAccountLogin(
       const code = off ? "account.claude_login_off" : "account.claude_login_starting";
       throw new ConflictError(error.message, code, { computer: machine.name });
     }
+    // Its CLI is missing there, couldn't be fetched or gave no link: the person reads which, and the server's log too.
+    const why = error instanceof MachineRequestError ? signInRefusal(error.code, error.message) : null;
+    if (why) {
+      deps.log?.warn("account sign-in didn't start on the computer", { orgId, machineId: machine.id, kind, why });
+      throw new ConflictError((error as Error).message, SIGN_IN_REFUSED[why], {
+        program: BRAIN_NAMES[kind],
+        computer: machine.name,
+      });
+    }
     throw error;
   }
   if (toToken) {
@@ -2524,11 +2547,11 @@ export async function renameMachineAccount(
     throw new ForbiddenError("Only whoever manages this account can rename it", "account.not_owner");
   }
   const logins = await sameLogins(deps.db, account);
-  const renamed = logins.filter((r) => r.label !== label);
+  const renamed = logins.filter((r) => r.label !== label || !r.named);
   if (renamed.length === 0) return accountViewOf(deps.db, orgId, account, userId);
   await deps.db
     .update(machineAccounts)
-    .set({ label, updatedAt: new Date() })
+    .set({ label, named: true, updatedAt: new Date() })
     .where(
       and(
         eq(machineAccounts.orgId, orgId),
@@ -2548,7 +2571,7 @@ export async function renameMachineAccount(
     });
   }
   await publishAccountsChanged(deps.pubsub, orgId, machine.id);
-  return accountViewOf(deps.db, orgId, { ...account, label }, userId);
+  return accountViewOf(deps.db, orgId, { ...account, label, named: true }, userId);
 }
 
 /**

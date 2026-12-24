@@ -25,6 +25,7 @@ import {
   clearPlanLimits,
   computerBrainUnavailable,
   connectorScope,
+  continueRun,
   createAgent,
   createApiKeyConnection,
   createConnectorToolSource,
@@ -1372,6 +1373,46 @@ test("a computer brain that fails after calls posts what it said after its last 
   expect(last?.body).not.toContain("Let me check whether Go is");
 });
 
+test("Continuar on an answer its computer cut off goes on from it, once, told what already ran", async () => {
+  f = await setup({ reply: () => ({ chunks: ["Respondi pela API."] }) });
+  await computerAgent(f);
+  const { brain, seen } = scriptedComputerBrain(async function* (n) {
+    if (n > 0) {
+      yield { type: "done", text: "Go is installed." };
+      return;
+    }
+    yield { type: "tool_call", id: "b-1", name: "Bash", input: { command: "brew" }, executed: { content: "ok" } };
+    yield { type: "text_delta", text: "I'm installing it now." };
+    yield { type: "error", code: "executor_crashed", message: "Claude Code exited", retryable: true };
+  });
+  const handlers = createJobHandlers({
+    ...f.jobDeps,
+    brains: { claude_code: () => brain },
+    machines: { status: async (id) => statusOf(id) },
+  });
+  await post(f, "@dev install Go there");
+  await drainOutbox(f.db, handlers);
+  const cut = (await timeline(f)).at(-1);
+  expect(cut?.meta.brainInterrupted).toMatchObject({ continuable: true });
+
+  const deps = { db: f.db, pubsub: f.pubsub };
+  const { runId } = await continueRun(deps, f.owner.id, f.org.id, String(cut?.agentRunId));
+  await expect(continueRun(deps, f.owner.id, f.org.id, String(cut?.agentRunId))).rejects.toMatchObject({
+    code: "run.not_continuable",
+  });
+  await drainOutbox(f.db, handlers);
+
+  const after = await timeline(f);
+  expect(after.find((m) => m.id === cut?.id)?.meta.brainInterrupted).toMatchObject({ continuedRunId: runId });
+  expect(after.at(-1)?.body).toContain("Go is installed.");
+  expect(seen).toHaveLength(2);
+  expect(seen[1]?.trigger).toContain("asked you to continue from where you stopped");
+  expect(seen[1]?.trigger).toContain("Already run, don't repeat what they did: Bash.");
+  expect(seen[1]?.trigger).toContain("I'm installing it now.");
+  // An answer that ended well has nothing to go on with.
+  await expect(continueRun(deps, f.owner.id, f.org.id, runId)).rejects.toMatchObject({ code: "run.not_continuable" });
+});
+
 test("a computer brain cut off calls after its last words posts none of them: later calls already did what they said", async () => {
   f = await setup({ reply: () => ({ chunks: ["Respondi pela API."] }) });
   await computerAgent(f);
@@ -1974,18 +2015,24 @@ test("a Gemini plan Google refused is held like an account on hold, and its run 
   const link = "https://accounts.google.com/signin/continue?ref=TEST";
   const refused = `This account is not eligible for Antigravity CLI yet. Confirm it at ${link}`;
   let turns = 0;
+  let listening = 0;
   const brain: Brain = {
     kind: "antigravity",
     async *run() {
       turns++;
-      yield {
-        type: "error",
-        code: "antigravity_failed",
-        message: refused,
-        retryable: false,
-        cause: "account_disabled",
-        httpStatus: 403,
-      };
+      listening++;
+      try {
+        yield {
+          type: "error",
+          code: "antigravity_failed",
+          message: refused,
+          retryable: false,
+          cause: "account_disabled",
+          httpStatus: 403,
+        };
+      } finally {
+        listening--;
+      }
     },
   };
   const handlers = createJobHandlers({
@@ -2002,6 +2049,8 @@ test("a Gemini plan Google refused is held like an account on hold, and its run 
   await post(f, "@dev oi");
   await drainOutbox(f.db, handlers);
   expect(turns).toBe(1);
+  // A turn left on its error is closed: a brain still listening for the run keeps the whole run in memory.
+  expect(listening).toBe(0);
   const [account] = await f.db.select().from(schema.machineAccounts).where(eq(schema.machineAccounts.id, ACCOUNT));
   expect(account?.providerHold).toMatchObject({ appealUrl: link });
   const [run] = await f.db.select().from(schema.agentRuns);

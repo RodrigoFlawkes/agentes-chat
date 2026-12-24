@@ -87,6 +87,8 @@ export interface ConnectAi {
   /** "Responder agora" (`from`: the no-AI card or the person's message). */
   answer(from: string): Promise<void>;
   answered: Record<string, AnswerState>;
+  /** "Connect a device", over the page (over this dialog too, for the computer a plan signs in on). */
+  pairComputer(): void;
 }
 
 const ConnectAiContext = createContext<ConnectAi | null>(null);
@@ -131,7 +133,7 @@ export function ConnectAiProvider({
   const open = useCallback((next: ConnectAiRequest) => {
     setRequest((current) => (current && next.auto ? current : { ...next, n: (current?.n ?? 0) + 1 }));
   }, []);
-  // A link that asks for it (the computer ready email's "Connect your AI"): open once, then drop it from the address.
+  // A link that asks for it (the computer ready email's "Connect an AI"): open once, then drop it from the address.
   const [asked, clearAsked] = useOpenParam("connect");
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per link
   useEffect(() => {
@@ -156,9 +158,10 @@ export function ConnectAiProvider({
     },
     [api, org.id, toast, t],
   );
-  const value = useMemo(() => ({ open, answer, answered }), [open, answer, answered]);
-  // A computer connected from a plan's panel, over this dialog: once it pairs, the panel signs the plan in there.
+  // From a plan's panel: once the computer pairs, the panel signs the plan in there.
   const [pairing, setPairing] = useState(false);
+  const pairComputer = useCallback(() => setPairing(true), []);
+  const value = useMemo(() => ({ open, answer, answered, pairComputer }), [open, answer, answered, pairComputer]);
   return (
     <ConnectAiContext.Provider value={value}>
       {children}
@@ -174,7 +177,7 @@ export function ConnectAiProvider({
               if (request.from) void answer(request.from);
               request.onConnected?.(choice);
             }}
-            onPairComputer={() => setPairing(true)}
+            onPairComputer={pairComputer}
           />
         )}
         {pairing && <LazyConnectDialog start={PAIR_START} onClose={() => setPairing(false)} />}

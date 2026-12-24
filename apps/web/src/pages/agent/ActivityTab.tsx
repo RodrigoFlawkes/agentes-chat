@@ -1,5 +1,5 @@
 import type { Run } from "@agenteschat/client";
-import { useAgentDetail, useChannels, useRoutines, useRuns, useUsage } from "@agenteschat/client";
+import { useAgentDetail, useAgentPerformance, useChannels, useRoutines, useRuns, useUsage } from "@agenteschat/client";
 import type { BrainScreen } from "@agenteschat/client/lib/agent-edit";
 import { FIX_BRAIN_SCREEN, failedRunFix, runErrorText, runErrorWords } from "@agenteschat/client/lib/errors";
 import {
@@ -19,9 +19,11 @@ import {
   Button,
   Card,
   Chip,
+  Disclosure,
   EmptyState,
   GroupHeading,
   Icon,
+  InfoHint,
   Meter,
   type MonthDay,
   MonthRuns,
@@ -58,7 +60,7 @@ const failure = (t: TFunction, run: Run) =>
   t("agentPage.activity.errors.unknown");
 
 /**
- * The month on top of Atividade (NumerosAgente C): its runs per day in pixels, in the agent's tones, failures
+ * The month in Atividade (NumerosAgente C): its runs per day in pixels, in the agent's tones, failures
  * capped in the danger tone, and the numbers beside it as the legend (runs, failures, tokens, money). No money
  * for an agent on a plan that spent nothing through the API: its limits are in Uso (ADR 0063 §5).
  */
@@ -172,13 +174,17 @@ function MonthStrip({
   );
 }
 
-/** Atividade: this month's runs by day, with search and filters (all, failures, waiting, routines). */
+/**
+ * Atividade: its runs by day, with search and filters (all, failures, waiting, routines), then the month's and the
+ * week's numbers under one fold. A run's tokens are behind its ⓘ.
+ */
 export function ActivityTab() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const { org } = useOrg();
   const { agent, g, viewer, ownerLabel, saved, can, pickRepos } = useAgentEdit();
   const allowed = ownsOrManages(viewer);
+  const off = Boolean(useAgentPerformance(org.id, agent.id, allowed).data?.flag);
   const runs = useRuns(org.id, agent.id, allowed);
   const detail = useAgentDetail(org.id, agent.id);
   const channels = useChannels(org.id);
@@ -219,7 +225,10 @@ export function ActivityTab() {
   const days = groupByDay(visible);
   // Another model or account, opened in place on "Quem pensa", beside the newest run that failed for want of one.
   const fixOf = (r: Run) => {
-    const fix = r.status === "failed" ? failedRunFix(r.errorCode, { keys: false, admin: true, owner: true }) : null;
+    const fix =
+      r.status === "failed"
+        ? failedRunFix(r.errorCode, { keys: false, admin: true, owner: true }, r.errorParams)
+        : null;
     return fix === "changeModel" ? (can("model") ? fix : null) : fix === "changeAccount" && can("brain") ? fix : null;
   };
   const fixRun = list.find(fixOf);
@@ -227,22 +236,6 @@ export function ActivityTab() {
   return (
     <>
       {brainAt && <BrainDialog at={brainAt} onClose={() => setBrainAt(null)} onReopen={() => setBrainAt("switch")} />}
-      <MonthStrip
-        color={colorOf(agent)}
-        month={month}
-        runs={detail.data?.runsThisMonth ?? 0}
-        failures={detail.data?.failuresThisMonth ?? 0}
-        perDay={detail.data?.runsByDay ?? []}
-        tokens={formatTokensShort(t, locale, detail.data?.tokensThisMonth ?? 0)}
-        money={
-          !usageShown(agent.brain, used).budget
-            ? null
-            : viewer === "admin" && spent !== undefined && limit !== undefined
-              ? { spent, limit }
-              : { percent: used }
-        }
-      />
-      <PerformanceCard />
       <Card as="section" className="agp-card" aria-label={t("agentPage.activity.title")}>
         <Toolbar
           size="sm"
@@ -320,7 +313,7 @@ export function ActivityTab() {
               </Button>
             }
           >
-            {q.trim() ? t("agent.runsEmpty", { q }) : t("agentPage.activity.noneFilter")}
+            {q.trim() ? t("common.noMatch", { q }) : t("agentPage.activity.noneFilter")}
           </EmptyState>
         ) : (
           <div className="ac-groups">
@@ -332,11 +325,6 @@ export function ActivityTab() {
                     const x = extra(r);
                     // New input apart from what the prompt cache gave back (cheaper), and the output.
                     const cached = r.cachedTokens ?? 0;
-                    const tokens = (fmt: (locale: string, n: number) => string) => ({
-                      input: fmt(locale, Math.max(0, r.inputTokens - cached)),
-                      cached: fmt(locale, cached),
-                      output: fmt(locale, r.outputTokens),
-                    });
                     return (
                       <li key={r.id} className="agp-run">
                         <time dateTime={r.createdAt}>{formatTime(locale, r.createdAt)}</time>
@@ -386,11 +374,14 @@ export function ActivityTab() {
                               </span>
                             )}
                         </span>
-                        <span className="agp-run__r" title={t("agent.runTokensTip", tokens(formatInt))}>
-                          {t(
-                            "agent.runTokens",
-                            tokens((l, n) => formatTokensShort(t, l, n)),
-                          )}
+                        <span className="agp-run__r">
+                          <InfoHint name={t("agentPage.activity.tokens")}>
+                            {t("agent.runTokensTip", {
+                              input: formatInt(locale, Math.max(0, r.inputTokens - cached)),
+                              cached: formatInt(locale, cached),
+                              output: formatInt(locale, r.outputTokens),
+                            })}
+                          </InfoHint>
                         </span>
                       </li>
                     );
@@ -411,6 +402,38 @@ export function ActivityTab() {
           )}
         </div>
       </Card>
+      <Disclosure
+        summary={
+          <span className="agp-foldhead">
+            {t("agentPage.performance.title")}
+            {/* Closed, it still says that a number is far off its usual. */}
+            {off && (
+              <Chip icon="alert" tone="waiting">
+                {t("agentPage.performance.off")}
+              </Chip>
+            )}
+          </span>
+        }
+      >
+        <div className="agp-col">
+          <MonthStrip
+            color={colorOf(agent)}
+            month={month}
+            runs={detail.data?.runsThisMonth ?? 0}
+            failures={detail.data?.failuresThisMonth ?? 0}
+            perDay={detail.data?.runsByDay ?? []}
+            tokens={formatTokensShort(t, locale, detail.data?.tokensThisMonth ?? 0)}
+            money={
+              !usageShown(agent.brain, used).budget
+                ? null
+                : viewer === "admin" && spent !== undefined && limit !== undefined
+                  ? { spent, limit }
+                  : { percent: used }
+            }
+          />
+          <PerformanceCard />
+        </div>
+      </Disclosure>
     </>
   );
 }

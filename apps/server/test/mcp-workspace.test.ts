@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { createFakeDatabaseDriver, DatabaseError } from "@agenteschat/adapters";
+import {
+  createFakeDatabaseDriver,
+  createFakeMillionSend,
+  createFakeVoiceService,
+  DatabaseError,
+} from "@agenteschat/adapters";
 import {
   MACHINE_PROTOCOL_VERSION,
   type MachineRequest,
@@ -7,6 +12,7 @@ import {
   type ServerFrame,
 } from "@agenteschat/adapters/machine-protocol";
 import { eq, schema } from "@agenteschat/db";
+import { forgetVoiceConfig, setAgentMailServer } from "@agenteschat/engine";
 import { PGlite } from "@electric-sql/pglite";
 import { callTool, connectApp } from "./ai-apps";
 import {
@@ -181,6 +187,57 @@ test("knowledge: wiki rename, restore and audience; skill lock, delete and resto
   expect(purge.text).toContain('"Canned replies"');
   expect((await act(bearer, "knowledge", "file_purge", { file_id: fileId }, { confirm: true })).ok).toBe(true);
   expect((await api(owner)(`/artifacts/${fileId}`)).status).toBe(404);
+}, 30_000);
+
+test("the links of a file, a task, the Vault and a wiki page open the app's own pages", async () => {
+  const { app, orgId } = await start();
+  const bearer = app.access;
+  const at = (url: unknown) => {
+    const u = new URL(String(url));
+    return u.pathname + u.search;
+  };
+  const text = Buffer.from("one\n  two\n").toString("base64");
+  const file = await act(
+    bearer,
+    "knowledge",
+    "file_upload",
+    { name: "notes.txt", base64: text, mime: "text/plain" },
+    { idempotency_key: "link-file" },
+  );
+  expect(at(file.data.url)).toBe(`/org/${orgId}/drive?artifact=${file.data.id}`);
+  const read1 = await read(bearer, "file", { id: file.data.id });
+  expect(at(read1.url)).toBe(at(file.data.url));
+  const task = await act(bearer, "work", "create", { title: "Water the plants" }, { idempotency_key: "link-task" });
+  expect(at(task.data.url)).toBe(`/org/${orgId}/issues/${task.data.number}`);
+  const vault = (await callTool(t, bearer, "read_vault", { what: "items" })).structuredContent as { url: string };
+  expect(at(vault.url)).toBe(`/org/${orgId}/settings/vault`);
+  const page = (await callTool(t, bearer, "create_wiki_page", { title: "Onboarding", body: "Day one." }))
+    .structuredContent as { url: string };
+  expect(at(page.url)).toBe(`/org/${orgId}/wiki/onboarding`);
+}, 30_000);
+
+test("a long file is read in parts: each says how much is left and where to go on", async () => {
+  const { app } = await start();
+  const bearer = app.access;
+  const lines = Array.from({ length: 9_000 }, (_, i) => `Line ${i}.`).join("\n\n");
+  const made = await act(
+    bearer,
+    "knowledge",
+    "file_create",
+    { title: "Long", text: lines },
+    { idempotency_key: "long-1" },
+  );
+  expect(made.data.content.markdown.truncated).toBe(true);
+  let whole = "";
+  let cursor: string | undefined;
+  do {
+    const part = await read(bearer, "file", { id: made.data.id, ...(cursor ? { cursor } : {}) });
+    const { untrusted_text, truncated } = part.file.content.markdown;
+    whole += untrusted_text;
+    expect(truncated === true).toBe(part.next_cursor !== undefined);
+    cursor = part.next_cursor;
+  } while (cursor);
+  expect(whole).toBe(lines);
 }, 30_000);
 
 test("administration: roles with the app's own refusals, invitations by email, usage limits", async () => {
@@ -422,3 +479,87 @@ test("a member without the right gets the app's own refusal from each tool", asy
     expect(out.text).toBe(error.message);
   }
 }, 30_000);
+
+test("the agents' own email domain: added with its records, checked, used, removed only when confirmed", async () => {
+  const { app } = await start();
+  const domain = (op: string, extra: Record<string, unknown> = {}) =>
+    act(app.access, "workspace_admin", "email_domain", { op, ...extra }, { idempotency_key: `domain-${op}` });
+  expect((await domain("add", { domain: "example.org" })).ok).toBe(false);
+  const ms = createFakeMillionSend();
+  setAgentMailServer(ms.mail, null, { orgs: null, appHost: "chat.example.net", dns: ms.resolver });
+  try {
+    const added = await domain("add", { domain: "example.org" });
+    expect(added.ok).toBe(true);
+    expect(added.text).toContain("ms1._domainkey");
+    ms.publish(added.data.records ?? added.data.item?.records);
+    // The look that made the records counts for ten seconds.
+    await t.db.update(schema.agentMailDomains).set({ checkedAt: null });
+    expect((await domain("check")).text).toContain('"ready"');
+    expect((await domain("use")).ok).toBe(true);
+    expect(JSON.stringify(await read(app.access, "email_domain"))).toContain('"inUse":true');
+    expect((await domain("remove")).text).toContain("confirm");
+    const gone = await act(app.access, "workspace_admin", "email_domain", { op: "remove" }, { confirm: true });
+    expect(gone.ok).toBe(true);
+    expect(await t.db.$count(schema.agentMailDomains)).toBe(0);
+  } finally {
+    setAgentMailServer(null);
+  }
+});
+
+test("calendar events: made as a call, read, moved, answered and deleted as the person, who sees no one else's", async () => {
+  forgetVoiceConfig();
+  const { app, agentId, orgId } = await start({ voice: createFakeVoiceService() });
+  const bearer = app.access;
+  const channel = await callTool(t, bearer, "create_channel", { name: "weekly" });
+  const channelId = (channel.structuredContent as { channel_id?: string; id?: string }).id;
+  const fields = {
+    title: "Weekly",
+    start: "2030-01-07T13:00:00Z",
+    end: "2030-01-07T14:00:00Z",
+    channel_id: channelId,
+    call: true,
+    participants: [{ type: "agent", id: agentId }],
+    repeat: { freq: "weekly" },
+  };
+  expect((await act(bearer, "work", "event_create", fields)).text).toContain("idempotency_key");
+  const made = await act(bearer, "work", "event_create", fields, { idempotency_key: "weekly-1" });
+  expect(made.data).toMatchObject({ call: true, channelId });
+  const week = { from: "2030-01-13T00:00:00Z", to: "2030-01-20T00:00:00Z" };
+  const { events } = (await read(bearer, "calendar", week)).calendar;
+  expect(events).toHaveLength(1);
+  const one = { event_id: made.data.id, scope: "this", occurrence_start: events[0].occurrenceStart };
+  const moved = await act(bearer, "work", "event_update", {
+    ...one,
+    start: "2030-01-14T15:00:00Z",
+    end: "2030-01-14T16:00:00Z",
+  });
+  expect(moved.data).toMatchObject({ start: "2030-01-14T15:00:00.000Z", call: true });
+  const no = await act(bearer, "work", "event_respond", { event_id: made.data.id, answer: "declined" });
+  expect(no.data.rsvp).toContainEqual(expect.objectContaining({ type: "person", status: "declined" }));
+  expect((await act(bearer, "work", "event_delete", { event_id: made.data.id })).text).toContain("confirm: true");
+  expect((await act(bearer, "work", "event_delete", { event_id: made.data.id }, { confirm: true })).data.deleted).toBe(
+    true,
+  );
+  expect((await read(bearer, "calendar", week)).calendar.events).toEqual([]);
+  expect(await auditText(orgId)).toContain("calendar");
+
+  const stranger = await addPrivateEvent(orgId);
+  expect(JSON.stringify(await read(bearer, "calendar", week))).not.toContain("Board only");
+  expect((await act(bearer, "work", "event_respond", { event_id: stranger, answer: "accepted" })).ok).toBe(false);
+});
+
+/** An event of someone else's, in no channel. */
+async function addPrivateEvent(orgId: string) {
+  const [row] = await t.db
+    .insert(schema.calendarEvents)
+    .values({
+      orgId,
+      title: "Board only",
+      startAt: new Date("2030-01-14T13:00:00Z"),
+      endAt: new Date("2030-01-14T14:00:00Z"),
+      createdByType: "person",
+      createdById: "someone-else",
+    })
+    .returning();
+  return row?.id ?? "";
+}

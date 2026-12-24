@@ -215,7 +215,8 @@ function ComputerSection({ agent }: { agent: Agent }) {
     working: Boolean(f?.working),
   });
   const nowMs = useNow(15_000);
-  const noneForHand = useRightHandNoComputer(isRightHand(agent) ? view.desktop?.reason : null);
+  const none = f && entryState(f, nowMs).kind === "noComputer";
+  const noneForHand = useRightHandNoComputer(isRightHand(agent) ? (none ? "no_home" : view.desktop?.reason) : null);
   if (view.forbidden) return null;
   // The right hand's computer is the workspace's own, never chosen: where there is none, why, and the way to one.
   if (noneForHand && view.ready) {

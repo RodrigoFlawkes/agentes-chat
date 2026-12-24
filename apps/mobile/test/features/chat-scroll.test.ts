@@ -6,6 +6,7 @@ import {
   arrivesNow,
   bandAim,
   clampedOpeningEnd,
+  isFling,
   lastSeenKey,
   type Place,
   placeCorrection,
@@ -40,6 +41,14 @@ describe("a short conversation above the composer", () => {
     expect(clampedOpeningEnd({ ...clamped, isFollowingEnd: false }, 106, 0)).toBe(false);
     expect(clampedOpeningEnd({ ...clamped, scroll: 15 }, 106, 0)).toBe(false);
   });
+});
+
+test("only a glide that starts as the finger leaves is the person's scroll", () => {
+  // Android tells of a glide the app starts as it tells of a fling: with no finger just gone, it is nobody's.
+  expect(isFling(1000, 1000)).toBe(true);
+  expect(isFling(1016, 1000)).toBe(true);
+  expect(isFling(1600, 1000)).toBe(false);
+  expect(isFling(1000, Number.NEGATIVE_INFINITY)).toBe(false);
 });
 
 describe("reading arrivals", () => {

@@ -3,6 +3,7 @@ import { plainLine, plainLines } from "../src/lib/markdown";
 import {
   around,
   breaksAfterAt,
+  breaksAfterDots,
   breaksAfterSlashes,
   emailTypoFix,
   excerpt,
@@ -227,7 +228,10 @@ test("a path wraps after its slashes, never inside a name: none before a leading
 });
 
 test("an address wraps after its @, never inside its domain: none for a trailing @ or no @", () => {
-  expect(breaksAfterAt("maria.fernanda@example.com")).toBe("maria.fernanda@\u200Bexample.com");
+  expect(breaksAfterAt("maria.fernanda@example.com")).toBe("maria.\u200Bfernanda@\u200Bexample.\u200Bcom");
+  expect(breaksAfterAt("a@b.com, c@d.com")).toBe("a@\u200Bb.\u200Bcom, c@\u200Bd.\u200Bcom");
+  expect(breaksAfterAt("Model 4.5")).toBe("Model 4.5");
+  expect(breaksAfterDots("agents.example.com")).toBe("agents.\u200Bexample.\u200Bcom");
   expect(breaksAfterAt("odd@")).toBe("odd@");
   expect(breaksAfterAt("no address")).toBe("no address");
 });

@@ -622,6 +622,7 @@ export function ApprovalGroupAsk({
   members,
   who,
   tail,
+  more = true,
 }: {
   items: Approval[];
   agent: Agent | undefined;
@@ -630,6 +631,8 @@ export function ApprovalGroupAsk({
   who?: ReactNode;
   /** After the decision at the footer's end (the notifications' Remind me later and Done). */
   tail?: ReactNode;
+  /** Off where the page holds their ⋯ (the inbox's open item). */
+  more?: boolean;
 }) {
   const { t } = useTranslation();
   const { org, me } = useOrg();
@@ -708,7 +711,7 @@ export function ApprovalGroupAsk({
         ids.length > 1 ? (
           <>
             <ApproveAll items={items} />
-            <ApprovalGroupMore items={items} agent={agent} />
+            {more && <ApprovalGroupMore items={items} agent={agent} />}
           </>
         ) : solo && refusing ? (
           <RefuseBox approval={solo} agent={agent} onCancel={() => setRefusing(false)} />
@@ -716,7 +719,7 @@ export function ApprovalGroupAsk({
           <>
             <SoloApprove approval={solo} />
             <RefuseButton approval={solo} onRefusing={() => setRefusing(true)} />
-            <ApprovalMore approval={solo} agent={agent} />
+            {more && <ApprovalMore approval={solo} agent={agent} />}
           </>
         ) : undefined
       }

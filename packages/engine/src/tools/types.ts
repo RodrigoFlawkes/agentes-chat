@@ -1,3 +1,4 @@
+import type { ExecAnswers, MachineReplies } from "@agenteschat/adapters";
 import type { Database, schema } from "@agenteschat/db";
 import type { ToolImage } from "@agenteschat/providers";
 import type { RunAuthority } from "../authority";
@@ -21,6 +22,8 @@ export interface AheadRequest {
   why: string;
   /** Makes or finds the run it is for, called only once the call passed every check. */
   slot(): Promise<{ routineId: string; runAt: Date }>;
+  /** Refused while the same call is already set and waiting: set twice, it would go out twice. */
+  once?: boolean;
 }
 
 /** `scheduled`: the agent never asks (ADR 0173), so nobody approves it: what the agent reads instead of waiting. */
@@ -110,6 +113,8 @@ export interface ToolContext {
    * call (`releaseVaultKeys`). Unset for a call a rule or an agent that never asks let through.
    */
   approvedBy?: string;
+  /** That approval's id, set with `approvedBy`. One given ahead for a routine is of another run and call than this. */
+  approvalId?: string;
   /**
    * Set by the gateway for our own tools, never a connected server's (`schedule_action`): asks a person now to
    * approve one exact call for a routine's run later, after every check that call meets then (ADR 0015, ahead).
@@ -195,6 +200,11 @@ export interface ToolDefinition {
   description: string;
   inputSchema: JsonSchema;
   /**
+   * What is listed instead where the description or the input names a thing of the workspace beyond the connection it
+   * opens with (a computer, a shared browser, an address), for a run that must not learn it (`strangerMail`).
+   */
+  unnamed?: Partial<Pick<ToolDefinition, "description" | "inputSchema">>;
+  /**
    * Scope the agent must hold, e.g. `context:read` or `github:pr.merge`.
    * Empty only for built-in tools every agent has (`ask_user`).
    */
@@ -257,6 +267,11 @@ export interface ToolDefinition {
    * (in the tool's own schema) on the card (ADR 0053 §3). The `why` alone never makes a call ask.
    */
   whyAsks?: boolean;
+  /**
+   * The same call again does nothing twice and tells what became of the first: an approved one that a restart cut off
+   * goes on instead of being left with no result.
+   */
+  repeats?: true;
   /**
    * The output is third-party content (an MCP server's answer: issues, pages,
    * messages anyone can write). The gateway hands it to the model inside an
@@ -363,6 +378,20 @@ export interface ToolDefinition {
    */
   checkCall?(input: Record<string, unknown>, ctx: ToolContext): Promise<CallCheck>;
   execute(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutput>;
+  /**
+   * The answer of a call whose process is gone, from the command it left running on a computer: what `execute` would
+   * have done with that command's result, and nothing it had done before.
+   */
+  finishLeft?(left: LeftCommand, ctx: ToolContext): Promise<ToolOutput>;
+}
+
+/** A command whose process went away before it ended, now over: what it was for and what the computer answered. */
+export interface LeftCommand {
+  machineId: string;
+  answers: ExecAnswers;
+  reply: MachineReplies["exec"];
+  seconds: number;
+  timeoutSeconds: number;
 }
 
 /**

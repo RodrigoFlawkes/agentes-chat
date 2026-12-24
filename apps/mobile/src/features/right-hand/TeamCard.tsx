@@ -34,7 +34,7 @@ import { WAVE_SECONDS } from "@agenteschat/ui/agent/stickers";
 import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { StickerCanvas } from "@/agent/StickerCanvas";
 import { useOrg } from "@/providers/org";
@@ -46,6 +46,7 @@ import {
   LineIcon,
   MEDIA_ROW,
   MediaRow,
+  Pressable,
   RISE_IN,
   Sheet,
   SheetBar,

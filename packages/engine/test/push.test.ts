@@ -20,6 +20,7 @@ import {
   approvalIsHighRisk,
   createJobHandlers,
   createLocalKeyWrapper,
+  createOrganization,
   deliverPush,
   drainOutbox,
   listMembers,
@@ -569,6 +570,35 @@ describe("push delivery", () => {
     });
   });
 
+  test("a push names its workspace once the person has another one, or the phone another account or server", async () => {
+    f = await setup();
+    const { bia, push, drain } = await withPhone();
+    const mention = async (body: string) => {
+      await postPersonMessage(deps(), f.owner.id, f.org.id, f.general.id, { body: `@bia ${body}` });
+      await drain();
+      const sent = push.sent.splice(0);
+      return Object.fromEntries(sent.map((m) => [m.platform, m.workspace]));
+    };
+    // The only workspace there is: its name would say nothing.
+    expect(await mention("um")).toEqual({ ios: undefined });
+    // Another server, which only that phone knows.
+    await registerPushDevice(f.db, bia.id, { token: FCM_BIA, platform: "android", locale: "pt-BR", elsewhere: true });
+    expect(await mention("dois")).toEqual({ ios: undefined, android: f.org.name });
+    // Signed out there: the phone says so as it registers again.
+    await registerPushDevice(f.db, bia.id, { token: FCM_BIA, platform: "android", locale: "pt-BR" });
+    expect(await mention("três")).toEqual({ ios: undefined, android: undefined });
+    // Another account on this server.
+    await registerPushDevice(f.db, bia.id, {
+      token: FCM_BIA,
+      platform: "android",
+      locale: "pt-BR",
+      sharedWith: [f.owner.id],
+    });
+    expect(await mention("quatro")).toEqual({ ios: undefined, android: f.org.name });
+    await createOrganization(f.db, bia.id, { name: "Padaria do Zé" });
+    expect(await mention("cinco")).toEqual({ ios: f.org.name, android: f.org.name });
+  });
+
   test("the day's one reminder reaches the phone saying how many things still wait", async () => {
     f = await setup();
     const { bia, push, drain } = await withPhone();
@@ -813,6 +843,19 @@ describe("push delivery", () => {
     await later(ROUTINE_STALLED_GATHER_MS + 1_000);
     expect(push.sent.slice(1).map((p) => [p.title, p.body])).toEqual([
       ["Uma rotina está esperando o computador", "Ela roda quando Build box voltar."],
+    ]);
+    // The computer is there and the agent's AI can't run on it: a push of its own, which never says the computer is away.
+    await notify(deps(), {
+      orgId: f.org.id,
+      userIds: [bia.id],
+      kind: "routine_stalled",
+      groupKey: `routine_stalled:Weekly digest:${machine?.id}:none`,
+      source: { routineId: "Weekly digest", machineId: machine?.id, label: "Weekly digest" },
+      latest: { title: "Weekly digest", text: "Build box", reason: "waiting_ai" },
+    });
+    await later(ROUTINE_STALLED_GATHER_MS + 1_000);
+    expect(push.sent.slice(2).map((p) => [p.title, p.body])).toEqual([
+      ["Esperando: a IA do agente não consegue rodar no computador", "Weekly digest · Build box"],
     ]);
     // In English, the workspace's own reads as an English reader calls it, in a personal workspace as its person's.
     const given = { kind: "managed", name: managedMachineName("Acme", "pt-BR") };
@@ -1147,6 +1190,15 @@ describe("web push delivery", () => {
         data: { orgId: f.org.id, kind: "mention", notificationId: n?.id, channelId: f.general.id },
       },
     });
+  });
+
+  test("in more than one workspace, the title ends with the one it is from", async () => {
+    f = await setup();
+    const { bia, webPush } = await withBrowser();
+    await createOrganization(f.db, bia.id, { name: "Padaria do Zé" });
+    await postPersonMessage(deps(), f.owner.id, f.org.id, f.general.id, { body: "@bia pode revisar?" });
+    await drainOutbox(f.db, createJobHandlers({ ...f.jobDeps, webPush }));
+    expect(webPush.sent[0]).toMatchObject({ payload: { title: `ana mencionou você · ${f.org.name}` } });
   });
 
   test("a subscription its push service says is gone is deleted; the phone still gets it", async () => {

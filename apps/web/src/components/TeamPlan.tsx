@@ -41,6 +41,8 @@ import {
   Icon,
   Input,
   Locked,
+  MenuItem,
+  MoreMenu,
   MorphRoom,
   Spinner,
   Textarea,
@@ -65,6 +67,7 @@ import { lookOf } from "@/lib/look";
 import { proposedRoutineWhen } from "@/lib/recurrence";
 import { useToast } from "@/lib/toast";
 import "./team-plan.css";
+import { ErrorState } from "@/components/Loading";
 import { useNewAgent } from "@/components/new-agent/new-agent-context";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -460,20 +463,16 @@ export function TeamPlanCardView({ message, card }: { message: Message; card: Te
               )}
               {/* Agents that each live in a DM with the person have no map to show (ADR 0159): the list says it all. */}
               {!teamInDms(plan) && (
-                <Button size="sm" icon="diagram" onClick={() => setMap(true)}>
+                <Button size="sm" onClick={() => setMap(true)}>
                   {t("teamPlan.card.map")}
                 </Button>
               )}
               {(decides || card.forUserId === me.user.id) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  loading={team.deny.isPending}
-                  disabled={busy}
-                  onClick={() => team.deny.mutate(undefined, { onError: failed })}
-                >
-                  {t("rightHand.card.dismiss")}
-                </Button>
+                <MoreMenu loading={team.deny.isPending} disabled={busy}>
+                  <MenuItem onSelect={() => team.deny.mutate(undefined, { onError: failed })}>
+                    {t("rightHand.card.dismiss")}
+                  </MenuItem>
+                </MoreMenu>
               )}
             </>
           )
@@ -843,7 +842,8 @@ export function TeamTemplatesDialog({
   const [failed, setFailed] = useState<string | null>(null);
   const templates = list.data ?? [];
   const chosen = templates.find((x) => x.id === (picked ?? initial)) ?? templates[0];
-  let preview: ReactNode = <Spinner />;
+  let preview: ReactNode =
+    list.isError && !list.data ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> : <Spinner />;
   if (chosen) {
     preview = (
       <>
@@ -925,7 +925,7 @@ export function TeamTemplatesDialog({
               className="ac-link"
               onClick={() => {
                 onClose();
-                void navigate({ to: "/org/$orgId/settings/$section", params: { orgId: org.id, section: "import" } });
+                newAgent?.importAgents();
               }}
             >
               {t("teamPlan.templates.import")}
@@ -936,8 +936,7 @@ export function TeamTemplatesDialog({
               onClick={() => {
                 onClose();
                 // One agent from scratch: the new agent's dialog (ADR 0164).
-                if (newAgent) newAgent.open();
-                else void navigate({ to: "/org/$orgId/agents/new", params: { orgId: org.id } });
+                newAgent?.open();
               }}
             >
               {t("teamPlan.templates.scratch")}

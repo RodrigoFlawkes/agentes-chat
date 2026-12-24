@@ -16,7 +16,6 @@ import {
   codexBridgeOverrides,
   codexChatBreach,
   codexContextOverride,
-  codexEffort,
   codexInstructions,
   codexProfileOf,
   codexRulesNear,
@@ -34,7 +33,15 @@ import { handleRequest } from "../../runner/handlers";
 import { CODEX_MCP_SERVER } from "../../runner/mcp";
 import { agentWorkspace } from "../../runner/paths";
 import type { Spawn } from "../../runner/scope-gate";
-import { errorCode, removeDirs, tempDir, withContainersClient } from "./helpers";
+import {
+  errorCode,
+  LINUX_ARGUMENT_BYTES,
+  LONG_INSTRUCTIONS,
+  longestArgument,
+  removeDirs,
+  tempDir,
+  withContainersClient,
+} from "./helpers";
 
 const dirs: string[] = [];
 afterEach(() => removeDirs(dirs));
@@ -613,18 +620,12 @@ test.skipIf(!posix)(
 
 const ACCOUNT = "0193ffff-0000-7000-8000-000000000002";
 
-test("effort: model_reasoning_effort, with xhigh and max as high; nothing for an unknown level", () => {
-  expect(["low", "medium", "high", "xhigh", "max"].map((e) => codexEffort(e as never))).toEqual([
-    "low",
-    "medium",
-    "high",
-    "high",
-    "high",
-  ]);
+test("effort: model_reasoning_effort as sent, xhigh and max too; nothing for an unknown level", () => {
   const args = (effort?: string) =>
     codexTurnArgs({ cwd: "/w", lastFile: "/l.txt", runId: RUN, model: "gpt-5.5", effort: effort as never });
   const max = args("max");
-  expect(max[max.indexOf('model_reasoning_effort="high"') - 1]).toBe("-c");
+  expect(max[max.indexOf('model_reasoning_effort="max"') - 1]).toBe("-c");
+  expect(args("xhigh")).toContain('model_reasoning_effort="xhigh"');
   expect(args("low")).toContain('model_reasoning_effort="low"');
   expect(args("turbo").some((a) => a.startsWith("model_reasoning_effort"))).toBe(false);
   expect(args().some((a) => a.startsWith("model_reasoning_effort"))).toBe(false);
@@ -815,6 +816,23 @@ test("a not-logged-in Codex is not_logged_in (the server marks the account signe
   ]);
 });
 
+test("ChatGPT refusing the sign-in as Codex looks up its workspace is not_logged_in; that lookup's other failures aren't", () => {
+  const ends = (message: string) => {
+    const m = new CodexEventMapper({ cwd: "/w" });
+    m.event({ type: "turn.failed", error: { message } });
+    return m.finish({ exitCode: 1, sessionId: SESSION });
+  };
+  const refused = "workspace routing discovery unauthorized (401)";
+  expect(ends(refused)).toEqual([{ type: "error", code: "not_logged_in", message: refused, retryable: true }]);
+  for (const other of [
+    "workspace routing discovery failed",
+    "workspace routing discovery timed out",
+    "selected workspace missing from routing discovery",
+  ]) {
+    expect(ends(other)).toEqual([{ type: "error", code: "codex_failed", message: other }]);
+  }
+});
+
 test.skipIf(!posix)(
   "an account turn runs with CODEX_HOME at the account's folder and keeps its own thread; a missing one fails",
   async () => {
@@ -865,7 +883,7 @@ test.skipIf(!posix)(
     expect(readFileSync(path.join(fake, "home"), "utf8")).toBe(accountDir);
     // Its sandbox holds the turn, so the agent's containers service isn't named to it (ADR 0169).
     expect(readFileSync(path.join(fake, "containers"), "utf8")).toBe("");
-    expect(readFileSync(path.join(fake, "args"), "utf8").split("\n")).toContain('model_reasoning_effort="high"');
+    expect(readFileSync(path.join(fake, "args"), "utf8").split("\n")).toContain('model_reasoning_effort="xhigh"');
     // The thread is this account's: the machine's own sign-in won't resume it.
     const threads = new CodexThreads(codexThreadsFile(home));
     expect(threads.get(codexThreadKey(SESSION, ACCOUNT))).toBe(THREAD);
@@ -1196,4 +1214,62 @@ test.skipIf(!posix)(
     expect(await turn()).toEqual({ type: "usage", input: 1800, output: 60, source: "plan", cacheRead: 1600 });
     expect(await turn()).toEqual({ type: "usage", input: 300, output: 10, source: "plan" });
   },
+);
+
+test.skipIf(!posix)(
+  "200 KB of instructions: what fits in the argument goes there, the rest leads the thread's first prompt, nothing cut",
+  async () => {
+    const root = tempDir("brain-codex-");
+    dirs.push(root);
+    const fake = path.join(root, "fake");
+    const ws = path.join(root, "ws");
+    const home = path.join(root, "home");
+    for (const d of [fake, ws, home]) mkdirSync(d, { recursive: true });
+    const bin = fakeCodex(fake);
+    const ctx = {
+      folder: await agentWorkspace(ws, AGENT),
+      exec: true,
+      runnerHome: home,
+      mcp: { socketPath: path.join(home, "mcp.sock"), command: ["/usr/bin/env", "/r/runner.js"] },
+      codexVersion: () => "codex-cli 0.163.0",
+      bin,
+    };
+    const req = {
+      runId: RUN,
+      kind: "codex" as const,
+      session: { id: SESSION, resume: false },
+      cwd: "",
+      system: LONG_INSTRUCTIONS,
+      prompt: "Say pong",
+      mcp: { token: "tok_per_run" },
+      agent: AGENT,
+    };
+    const signal = new AbortController().signal;
+    const events: CodexBrainEvent[] = [];
+    process.env.FAKE_DIR = fake;
+    try {
+      await handleCodexBrainTurn(ctx, req, { signal, emit: (e) => events.push(e) });
+      expect(events.at(-1)).toMatchObject({ type: "done", text: "pong" });
+      const args = readFileSync(path.join(fake, "args-0"), "utf8").trim().split("\n");
+      expect(longestArgument(args)).toBeLessThan(LINUX_ARGUMENT_BYTES);
+      const key = "developer_instructions=";
+      const head = JSON.parse(args.find((a) => a.startsWith(key))?.slice(key.length) ?? '""') as string;
+      const prompt = readFileSync(path.join(fake, "prompt-0"), "utf8");
+      expect(head.startsWith("Rule 0:")).toBe(true);
+      expect(prompt).toContain(`\n\n${LONG_INSTRUCTIONS.slice(head.length).trim()}\n\n`);
+      expect(LONG_INSTRUCTIONS.startsWith(head)).toBe(true);
+      expect(prompt.endsWith("\n\nSay pong")).toBe(true);
+
+      // The thread keeps them: its next turn is the message alone.
+      await handleCodexBrainTurn(
+        ctx,
+        { ...req, runId: RUN.replace(/1$/, "2"), session: { id: SESSION, resume: true }, prompt: "again" },
+        { signal, emit: () => {} },
+      );
+      expect(readFileSync(path.join(fake, "prompt-1"), "utf8")).toBe("again");
+    } finally {
+      delete process.env.FAKE_DIR;
+    }
+  },
+  15_000,
 );

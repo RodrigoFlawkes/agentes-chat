@@ -163,7 +163,7 @@ export function SkillsScreen() {
   const removeOthers = (id: string, name: string) =>
     confirmAction({
       title: t("skills.removeTitle", { name }),
-      text: skillRemovalText(t, []),
+      text: skillRemovalText(t, [], { theirs: true }),
       action: t("skills.remove"),
       cancel: t("common.cancel"),
       onConfirm: () => action.mutate({ type: "remove", id }, { onSuccess: successHaptic, onError: failed }),
@@ -249,7 +249,7 @@ export function SkillsScreen() {
           ) : null}
           {list.length > 0 && shown.length === 0 ? (
             <NoResults
-              title={t("skills.noResults", { q: q.trim() })}
+              title={t("common.noMatch", { q: q.trim() })}
               label={t("filters.clearSearch")}
               onPress={() => setQ("")}
             />
@@ -428,7 +428,13 @@ export function SkillScreen({ id }: { id: string }) {
           { type: "remove", id: item.id },
           {
             onSuccess: () => {
-              toast({ title: t("skills.removed", { name: item.name }), icon: "check" });
+              // This screen is gone by the time it is pressed: only the promise still says that it failed.
+              const undo = () => void action.mutateAsync({ type: "restore", id: item.id }).catch(failed);
+              toast({
+                title: t("skills.removed", { name: item.name }),
+                icon: "check",
+                action: { label: t("skills.undo"), onPress: undo },
+              });
               goBack();
             },
             onError: failed,
@@ -1599,7 +1605,7 @@ function InstallSkill({
                   ))}
                 </GroupedList>
               ) : (
-                <GroupedFooter>{q.trim() ? t("repos.noMatch", { q: q.trim() }) : t("repos.none")}</GroupedFooter>
+                <GroupedFooter>{q.trim() ? t("common.noMatch", { q: q.trim() }) : t("repos.none")}</GroupedFooter>
               )}
               {found.length > REPOS_SHOWN ? <GroupedFooter>{t("skills.reposMore")}</GroupedFooter> : null}
             </>

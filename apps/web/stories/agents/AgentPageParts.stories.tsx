@@ -3,13 +3,14 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { type FakeState, fakeMachinesOf } from "../../test/fake-api";
 import { ADA_ID, ENG_ID, NOW, ORG_ID, screen } from "../app";
+import { dialogOpen, press } from "../plays";
 
 const meta = {
   title: "Web/Agents/Agent page parts",
   parameters: {
     covers: {
       route: "/org/$orgId/agents/$agentId/",
-      files: ["pages/agent/Repos.tsx", "pages/agent/SaveBar.tsx", "chat/AccountRef.tsx"],
+      files: ["components/AgentSecrets.tsx", "pages/agent/Repos.tsx", "pages/agent/SaveBar.tsx", "chat/AccountRef.tsx"],
     },
   },
 } satisfies Meta;
@@ -131,6 +132,17 @@ export const UnsavedChanges: StoryObj = screen(page("?tab=instructions"), {
   },
 });
 
+/** An edit waiting in a section that isn't on the screen: the list marks it and the bar names it. */
+export const UnsavedInAnotherSection: StoryObj = screen(page("?tab=settings&sec=budget"), {
+  play: async () => {
+    const limit = await body().findByRole("textbox", { name: /^Monthly budget/ }, { timeout: 5000 });
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "55");
+    await click("Channels");
+    await body().findByRole("region", { name: "Unsaved changes" }, { timeout: 5000 });
+  },
+});
+
 /** The bar's See: what changed since the last save, each with its Undo. */
 export const UnsavedChangesList: StoryObj = screen(page("?tab=instructions"), {
   play: async () => {
@@ -181,6 +193,29 @@ const switched: Run = {
     cause: "limit",
   },
 };
+
+/** Taking a secret off the agent's computer asks first. */
+export const RemoveSecret: StoryObj = screen(page("?tab=settings&sec=computer"), {
+  state: (s) => {
+    s.agentSecrets = {
+      [ADA_ID]: [
+        {
+          name: "STAGING_KEY",
+          label: "Staging key",
+          target: { kind: "env" },
+          machineId: "machine_1",
+          deliveredByUserId: "u-walter",
+          deliveredAt: at(60),
+        },
+      ],
+    };
+    return s;
+  },
+  play: async () => {
+    await press("Remove Staging key");
+    await dialogOpen("Remove Staging key?");
+  },
+});
 
 /** A run that left its computer's own sign-in at its limit: that sign-in reads as the computer's account. */
 export const AccountSwitchFromOwnSignIn: StoryObj = screen(page("?tab=activity"), {

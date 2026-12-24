@@ -96,7 +96,7 @@ afterAll(() => f.close());
 
 beforeEach(() => {
   forgetVoiceConfig();
-  voice = createFakeVoiceService();
+  voice = createFakeVoiceService({ ownAiOrgs: [] });
   calls = {
     db: f.db,
     pubsub: f.pubsub,
@@ -336,7 +336,9 @@ test("what is said out loud: the lines before a list, without bare links; a list
 test("an agent in a call changes its own voice when asked, kept as chosen", async () => {
   const { room, call } = await callWithAgent("asks-voice");
   const source = createCallVoiceToolSource(calls);
-  const ctx = { db: f.db, orgId: f.org.id, agentId: f.agent.id, channelId: room.id, runId: "" } as ToolContext;
+  await askAs(call.id, f.owner.id, "Use another voice");
+  const runId = (await runsIn(room.id))[0]?.id;
+  const ctx = { db: f.db, orgId: f.org.id, agentId: f.agent.id, channelId: room.id, runId } as ToolContext;
   const [tool] = await source.tools(ctx);
   if (!tool) throw new Error("not listed in the call");
   await f.db.update(schema.agents).set({ voiceId: "v1", voiceSource: "auto" }).where(eq(schema.agents.id, f.agent.id));
@@ -583,6 +585,15 @@ test("a page open before anyone asked for the screen is told to the voice as the
   expect((await share?.execute({ show: true }, ctx))?.isError).toBeFalsy();
   for (let i = 0; i < 200 && voice.nows.length === 0; i++) await Bun.sleep(5);
   expect(voice.nows.splice(0)).toEqual([{ page }]);
+  // In a person's control the browser refuses the agent: what they have open is never told.
+  const { call: answer } = hub;
+  hub.call = (async (id, req) => {
+    const said = await answer(id, req);
+    return req.op === "browser.act" ? { ...said, success: false, code: "person_in_control" } : said;
+  }) as MachineCaller["call"];
+  await show();
+  expect(voice.nows).toEqual([]);
+  hub.call = answer;
   // Something else is open there (its browser isn't): nothing is said, and no browser starts to find out.
   desk.page = undefined;
   await show();
@@ -1815,6 +1826,23 @@ test("who asked for work that waits its turn stops it, never the work before it"
   await voiceControl(calls, { callId: call.id, agentId: f.agent.id, speaker: `u:${bia.id}`, action: "stop_work" });
   const [run] = await runsIn(room.id);
   expect(run).toMatchObject({ status: "running", afterMessageIds: [] });
+  await endCall(calls, call.id, "empty");
+});
+
+test("one person's stop ends their own work and keeps what a colleague asked, which then runs", async () => {
+  const { room, call } = await callWithAgent("asks-stop-kept");
+  const bia = await joinedBy(room, "bia-stop-kept");
+  await askAs(call.id, f.owner.id, "Open the calendar");
+  const [first] = await runsIn(room.id);
+  if (!first) throw new Error("no run");
+  await setRun(first.id, { status: "running" });
+  const hers = await askAs(call.id, bia.id, "Open the map");
+  await voiceControl(calls, { callId: call.id, agentId: f.agent.id, speaker: `u:${f.owner.id}`, action: "stop_work" });
+  // The worker that ran it hands on what waited, once it stops.
+  const [stopped] = await runsIn(room.id);
+  expect(stopped).toMatchObject({ status: "canceled", afterMessageIds: [hers] });
+  await releaseInbox(f.db, f.pubsub, first, { reason: "canceled" });
+  expect((await runsIn(room.id))[1]).toMatchObject({ status: "queued", triggerMessageId: hers });
   await endCall(calls, call.id, "empty");
 });
 

@@ -346,7 +346,7 @@ export const connectsPlanFor = (agent: ConnectingAgent | null | undefined, meId:
 
 /**
  * What opens when an AI is asked for (ADR 0061, addendum of 2026-12-21): `connect`, for agents that wait for one, so
- * nothing asks who uses it; `add`, "Adicionar IA", which asks; `key`, the same on the workspace's key alone, for someone
+ * nothing asks who uses it; `add`, "Conectar uma IA", which asks; `key`, the same on the workspace's key alone, for someone
  * else's agent whose plan isn't this person's to connect; `locked`, who sets that agent's AI.
  */
 export type ConnectWay = "connect" | "add" | "key" | "locked";
@@ -393,16 +393,18 @@ export function planLineFix(
 export const planKeyIntent = (agent: ConnectingAgent | null | undefined, reason: string | null | undefined) =>
   isRightHand(agent) && reason && RIGHT_HAND_PLAN_LINES.has(reason) ? { intent: "api_key" as const } : {};
 
-/** The key of an agent's line from its AI status, for a banner with no card (`noAiLineKey`). */
-export function noAiStatusKey(status: AiStatus | undefined, agentId: string) {
-  const reason = status?.agents.find((a) => a.agentId === agentId)?.reason;
-  return noAiLineKey({
+/** The key of an agent's line from why it has no AI (`noAiLineKey`). */
+export const noAiReasonKey = (reason: string | null | undefined) =>
+  noAiLineKey({
     signedOut: reason === "not_signed_in",
     ...(reason === "cli_missing" || reason === "no_computer" || reason === "account_on_hold"
       ? { missing: reason }
       : {}),
   });
-}
+
+/** The key of an agent's line from its AI status, for a banner with no card. */
+export const noAiStatusKey = (status: AiStatus | undefined, agentId: string) =>
+  noAiReasonKey(status?.agents.find((a) => a.agentId === agentId)?.reason);
 
 /**
  * The dialog opens by itself only where the server marked it (Jev at 0.9 or more) and at a step: never

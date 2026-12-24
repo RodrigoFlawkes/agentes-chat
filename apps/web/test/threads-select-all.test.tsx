@@ -98,7 +98,7 @@ async function threadWithWork() {
     await act(async () => fireEvent.click(screen().getByRole("checkbox", { name: "Selecionar Deploy da sexta" })));
     const bar = screen().getByRole("toolbar", { name: "Threads selecionadas" });
     await act(async () => fireEvent.click(within(bar).getByRole("button", { name: action })));
-    return screen().getByRole("dialog", { name: "1 thread tem trabalho rodando" });
+    return screen().getByRole("dialog", { name: "Ainda tem trabalho rodando aqui" });
   };
   return { ask, stops, current: () => api.threads.get(ORG_ID, thread.id) };
 }

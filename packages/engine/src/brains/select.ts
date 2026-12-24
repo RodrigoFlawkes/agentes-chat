@@ -380,6 +380,47 @@ export async function forgetModelLimit(db: Executor, orgId: string, accountId: s
 }
 
 /**
+ * A plan's refusal (`plan_limit`): whose limit it is (`refusalScope`), kept where the next turns look: the account's in
+ * this process's cache, a model's own on its account.
+ */
+export async function notePlanRefusal(
+  db: Executor,
+  orgId: string,
+  machineId: string,
+  plan: Pick<BrainPlan, "kind" | "model" | "account">,
+  error: { message: string; resetsAt?: string },
+): Promise<Pick<BrainUnavailability, "scope" | "resetsAt">> {
+  const account = plan.account;
+  const ownModel = ownLimitsModel(account?.provider, plan.model);
+  if (!account || !ownModel) return error.resetsAt ? { resetsAt: error.resetsAt } : {};
+  const stored = await storedPlanUsage(db, orgId, machineId, plan.kind, account.id).catch(() => null);
+  const found = refusalScope(account.provider, plan.model, error.message, stored);
+  const resetsAt = error.resetsAt ?? (found.scope === "account" ? undefined : found.resetsAt);
+  if (found.scope === "account") {
+    notePlanLimit(machineId, plan.kind, resetsAt, Date.now(), account.id);
+    return resetsAt ? { resetsAt } : {};
+  }
+  // The region a model needs, the model switched off for the key, or no subscription: nothing resets them.
+  const fixed = found.scope === "region" || found.scope === "off" || found.scope === "inactive";
+  await noteModelLimit(
+    db,
+    orgId,
+    account.id,
+    ownModel.id,
+    found.scope === "region"
+      ? { region: true }
+      : found.scope === "off"
+        ? { off: true }
+        : found.scope === "inactive"
+          ? { inactive: true }
+          : resetsAt
+            ? { until: resetsAt }
+            : {},
+  ).catch(() => {});
+  return { scope: found.scope, ...(!fixed && resetsAt ? { resetsAt } : {}) };
+}
+
+/**
  * What the runner last said about the plan this run would think with: the account's usage, or the computer's own
  * sign-in's (`executors.ownUsage`). Read from the database, so every replica sees the same limit.
  */
@@ -1052,7 +1093,10 @@ export async function resolveBrain(
     thinker?: Agent;
     peek?: boolean;
     codeSession?: CodeSessionContext | null;
-    /** The right hand's person, for a run with no row yet (a warm start while they type); else read from the run. */
+    /**
+     * Who the turn answers, for a run with no row (a warm start while they type, words spoken in a call): the right
+     * hand's person, and whom any other agent's plan must take (`replyRefusal`). Absent: read from the run.
+     */
     person?: string | null;
     /** A routine's own model (ADR 0331): `given` has it, and the right hand's is read again from its person's AI. */
     routineModel?: RoutineModel | null;
@@ -1098,7 +1142,7 @@ export async function resolveBrain(
     (isRightHand(agent) && (agent.brainAccountId || agent.machineId)
       ? await rightHandPlanRefusal(agent, person, status)
       : null) ??
-    (account && !isRightHand(agent) ? await replyRefusal(deps.db, agent, account.id, run) : null) ??
+    (account && !isRightHand(agent) ? await replyRefusal(deps.db, agent, account.id, run, options.person) : null) ??
     (machineId && !deps.machines
       ? null
       : computerBrainUnavailable(

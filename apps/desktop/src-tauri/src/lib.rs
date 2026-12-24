@@ -29,6 +29,7 @@ mod main_window;
 mod menus;
 mod notch;
 mod oauth_relay;
+mod ownership;
 mod prepare;
 mod problem_report;
 mod programs;
@@ -897,6 +898,7 @@ pub fn run() {
             local_server::local_server_restore,
             local_server::local_server_erase,
             local_server::local_server_new_folder,
+            local_server::local_server_keep_folder,
             local_server::keep_running,
             local_server::open_system_settings,
             local_server::local_server_diagnostics,
@@ -958,6 +960,7 @@ pub fn run() {
             health::start(&handle);
             // Before the tray (it lists them).
             servers::load(&handle);
+            runners::settle(&handle);
             tray::create(&handle)?;
             #[cfg(target_os = "macos")]
             if let Some(ns) = handle.get_webview_window("popover").and_then(|w| w.ns_window().ok()) {

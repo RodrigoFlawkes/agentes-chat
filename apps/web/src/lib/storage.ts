@@ -96,6 +96,8 @@ export const STORAGE_KEYS = {
   colorfulWidgets: "agentes.widgets.colorful",
   /** Prefix (`.<user id>.<org id>`): "1" or "0", the person opened or closed a channel's members column there. */
   membersColumn: "agentes.members.column",
+  /** Prefix (`.<user id>.<org id>`): the calendar's view that person left it on there (schedule, week or month). */
+  calendarView: "agentes.calendar.view",
   /** Prefix (`.<user id>.<org id>`): "1" or "0", the person opened or closed the sidebar of a DM with an agent there. */
   dmSidebar: "agentes.dm.sidebar",
   /** Prefix (`.<user id>.<org id>`): the width (px) the person dragged a live file's conversation to there. */
@@ -147,6 +149,8 @@ export const STORAGE_KEYS = {
    * connecting GitHub on its site, and a link that only names an agent turns nothing on (`cardInstallAgent`).
    */
   skillInstallFor: "agentes.skills.installFor",
+  /** Prefix (`.<which notice>`, in `sessionStore`): a notice on top of the work area the person closed in this tab. */
+  noticeClosed: "agentes.noticeClosed",
   /** In `sessionStore`: the address this tab signed up with, when the server emailed it a confirmation link. */
   confirmationSent: "agentes.confirmation.sent",
   /** In `sessionStore`: Criar agente's steps as filled in, while a sign-in elsewhere reloads the app (lib/flow-return.ts). */

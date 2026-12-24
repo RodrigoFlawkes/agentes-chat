@@ -106,10 +106,10 @@ const Notification = z
       expiresAt: z.string().optional(),
       round: z.number().int().optional(),
       rounds: z.number().int().optional(),
-      reason: z
-        .string()
-        .optional()
-        .openapi({ description: "`routine_paused`: why it paused; `routine_failed`: its run's code (both coded)." }),
+      reason: z.string().optional().openapi({
+        description:
+          "`routine_paused`: why it paused; `routine_failed`: its run's code; `routine_stalled`: `waiting_ai` when the agent's AI can't run on its computer (all coded).",
+      }),
       detail: z.string().optional().openapi({
         description:
           "`widget_failed` with `missing_credential`: why its agent has no AI (`no_key`, `not_signed_in`, `plan_not_shared`…, coded).",

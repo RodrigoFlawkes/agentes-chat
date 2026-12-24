@@ -22,6 +22,11 @@ export type CallParticipantView = {
   kind: "person" | "agent";
   id: string;
   state: CallParticipantState;
+  /**
+   * When they first came in, kept as they come back from a drop; null: not yet. An agent `joining` without it is still
+   * being called.
+   */
+  joinedAt: string | null;
   /** Agents only: `capped` once the workspace's voice time for the month is used up. */
   voice: CallVoice | null;
   /** Agents only: its office group (`officeGroups`); null keeps its own room. */
@@ -32,6 +37,8 @@ export type CallParticipantView = {
   controlledBy?: string | null;
   /** Agents only: why its AI can't answer now; null while it can. */
   ai?: CallAgentAi | null;
+  /** People only: brought into a direct conversation's call from outside it. */
+  guest?: true;
 } & CallMediaView;
 
 /**
@@ -53,6 +60,8 @@ export type CallView = {
   kind: CallKind;
   state: "live" | "ended";
   startedAt: string;
+  /** Who started it (null: their account or agent is gone, or a guest who reads this doesn't see them in it). */
+  startedBy: { kind: "person" | "agent"; id: string } | null;
   endedAt: string | null;
   endReason: CallEndReason | null;
   participants: CallParticipantView[];
@@ -61,6 +70,8 @@ export type CallView = {
   recording: { id: string; startedAt: string | null; state: "starting" | "recording" } | null;
   /** The call is an outside meeting (`CallMeetingCard` has the rest): people only watch it. Null: an ordinary call. */
   meetingId: string | null;
+  /** Whoever reads this is a guest of the call: `participants` and `work` are only what they may see. */
+  guest?: true;
 };
 
 /** Someone in a live call; `channelId` only for a channel the asker reads (a DM is never named). */
@@ -117,8 +128,15 @@ export type CallRecapCard = {
   state: "writing" | "posted" | "tasks_made" | "failed";
   /** The call's recordings, each a card of its own in the conversation. */
   recordings?: { recordingId: string; messageId: string; artifactId: string | null; durationMs: number | null }[];
+  /**
+   * Why no agent's AI could write it (`agentId`: the one whose AI that is). While `writing`: it is tried again later.
+   * Absent otherwise.
+   */
+  ai?: CallAgentAi & { agentId: string };
   /** Of an outside meeting; absent: an ordinary call. */
   outside?: true;
+  /** People of that meeting nothing proved to be the workspace's, by the name it showed: they own nothing here. */
+  outsiders?: { name: string }[];
 };
 
 export type CallRecordingState = "starting" | "recording" | "processing" | "ready" | "failed";
@@ -221,6 +239,9 @@ export type VoiceEvent =
         text: string;
         lang: string | null;
         mark?: UtteranceMark;
+        /** In an outside meeting, the tile that was lit and the name it showed. */
+        by?: string;
+        name?: string;
         /** How the line was spoken and carried: logged by the bridge, never stored. */
         stats?: Record<string, number | string | null>;
       }[];

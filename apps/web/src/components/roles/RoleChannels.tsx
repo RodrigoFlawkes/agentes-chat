@@ -160,9 +160,7 @@ export function RoleChannels({ role, data, people }: { role: OrgRole; data: OrgR
         : undefined;
     const id = `role-${role.id}-channel-${c.id}`;
     const chip =
-      reach.kind === "everyone" ? (
-        <WhoChip everyone />
-      ) : reach.kind === "roles" ? (
+      reach.kind === "everyone" ? null : reach.kind === "roles" ? (
         <WhoChip roles={reach.roleIds.flatMap((rid) => (byId.has(rid) ? [byId.get(rid) as OrgRole] : []))} />
       ) : (
         <WhoChip icon="lock" />
@@ -176,7 +174,7 @@ export function RoleChannels({ role, data, people }: { role: OrgRole; data: OrgR
           onCheckedChange={(next) => void change(c, next)}
         />
         <Icon name={c.visibility === "private" ? "lock" : "channel"} size={18} />
-        <span className="roles-check__name">#{c.name}</span>
+        <span className="roles-check__name">{c.name}</span>
       </label>
     );
     return (
@@ -228,7 +226,7 @@ export function RoleChannels({ role, data, people }: { role: OrgRole; data: OrgR
         </p>
       ) : groups.length === 0 ? (
         <p className="roles-empty ac-actline">
-          <span>{t("rolesPage.channels.noMatch", { q: query.trim() })}</span>
+          <span>{t("common.noMatch", { q: query.trim() })}</span>
           <Button size="sm" variant="ghost" onClick={() => setQuery("")}>
             {t("filters.clearSearch")}
           </Button>

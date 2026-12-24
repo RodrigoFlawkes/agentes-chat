@@ -9,6 +9,7 @@ import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import {
   askersOf,
   channelOf,
+  headlineName,
   runFailedGroupOf,
   widgetNoticeOf,
   workspaceHeadline,
@@ -18,12 +19,13 @@ import { teamWatchLine } from "@agenteschat/client/lib/team-watch";
 import { isPersonal } from "@agenteschat/client/lib/workspace-mode";
 import { Avatar, ComputerIcon, cx, Icon } from "@agenteschat/ui";
 import type { TFunction } from "i18next";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { ActorAvatar, AgentAvatar } from "@/components/AgentAvatar";
 import { DeviceFace, DeviceHeadline } from "@/components/devices/DeviceNotice";
 import { useOrg } from "@/components/org-context";
 import type { useDirectory } from "@/hooks/useDirectory";
 import { TYPED_VALUES } from "@/i18n";
+import { Trans } from "@/i18n/Trans";
 
 /**
  * A notification's pieces, the same wherever one shows: the inbox (Atividade), Início's "Para você" and the island
@@ -113,6 +115,12 @@ export function SystemFace({ n, className = "nt-av24" }: { n: AppNotification; c
     return (
       <span className={cx("nt-sys", className)} aria-hidden="true">
         <Icon name="wallet" size={16} />
+      </span>
+    );
+  if (n.kind === "mail_paused" || n.kind === "mail_domain")
+    return (
+      <span className={cx("nt-sys", className)} aria-hidden="true">
+        <Icon name="mail" size={16} />
       </span>
     );
   if (n.kind === "composio_limit")
@@ -292,7 +300,7 @@ export function Headline({
   );
   const own = workspaceHeadline(n);
   if (own === "computerSetup.notification.ready" && personal) return t("computerSetup.notification.readyPersonal");
-  if (own) return t(own, { name: n.source.label });
+  if (own) return t(own, { name: headlineName(n) });
   if (n.kind === "app_created") return appCreatedLine(t, n);
   if (n.kind === "new_sign_in") return newSignInLine(t, n);
   if (deviceNoticeOf(n)) return <DeviceHeadline n={n} dir={dir} />;
@@ -363,7 +371,7 @@ export function Headline({
     case "routine_script":
       return k("routineScript", { name });
     case "routine_stalled":
-      return k("routineStalled", { name });
+      return n.latest.reason === "waiting_ai" ? t("routines.outcome.waitingAi") : k("routineStalled", { name });
     case "agent_unreached":
       return k("agentUnreached", { name });
     case "browser_profile_request":

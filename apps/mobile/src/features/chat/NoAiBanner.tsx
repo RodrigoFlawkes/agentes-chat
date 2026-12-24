@@ -14,8 +14,7 @@ import type { NoAiBannerView } from "./no-ai-banner";
  * Above the box, as on the web (ADR 0061): an agent's DM whose agent has no AI says so, and a conversation
  * with agents in a workspace with no AI at all says the agents don't have one yet, each with "Connect"
  * (./no-ai-banner.ts decides which, and when the agent's no-AI card right above says it already), for that agent or for
- * the team. Who may not reads who can behind the ⓘ (`noAiLockedLine`), never a notice with no way out. Above the glass
- * field, `DockNotices` backs the notice.
+ * the team. Who may not reads who can behind the ⓘ (`noAiLockedLine`), never a notice with no way out.
  */
 export function NoAiBanner({ banner }: { banner: NoAiBannerView }) {
   const { t } = useTranslation();
@@ -26,7 +25,7 @@ export function NoAiBanner({ banner }: { banner: NoAiBannerView }) {
   const roles = useOwnerRoles();
   const agent = banner.kind === "agent" ? dir.agentById.get(banner.agentId) : undefined;
   const name = banner.kind === "agent" ? (agent?.name ?? t("channel.unknownAgent")) : "";
-  const action = banner.kind === "agent" ? t("noAi.action") : t("noAi.banner.orgAction");
+  const action = banner.kind === "agent" ? t("connectAi.title.any") : t("connectAi.title.any");
   const connect = () => openConnectAi(banner.agentId ? { agentId: banner.agentId } : {});
   const acts = banner.kind === "org" || mayConnectAi(agent, meId, org);
   const line =
@@ -36,13 +35,13 @@ export function NoAiBanner({ banner }: { banner: NoAiBannerView }) {
       </Text>
     ) : null;
   return (
-    <Notice icon="bolt" action={acts ? { label: action, onPress: connect } : undefined}>
+    <Notice floats icon="bolt" action={acts ? { label: action, onPress: connect } : undefined}>
       {banner.kind === "agent" ? (
         acts || !agent ? (
           line
         ) : (
           <InfoHint
-            name={t("common.about", { label: t("noAi.banner.orgAction") })}
+            name={t("common.about", { label: t("connectAi.title.any") })}
             text={noAiLockedLine(t, agent, ownerNameIn(agent, dir.memberById, roles))}
             variant="small"
           >

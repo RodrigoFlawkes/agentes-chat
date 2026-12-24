@@ -2,6 +2,20 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { parsePemKey, parseServiceAccount } from "./pem";
 
+/** The JSON key of a Google service account: its contents, or base64 of the file. */
+const ServiceAccountKey = z
+  .string()
+  .optional()
+  .transform((value, ctx) => {
+    if (value === undefined) return value;
+    try {
+      return parseServiceAccount(value);
+    } catch (error) {
+      ctx.addIssue({ code: "custom", message: (error as Error).message });
+      return z.NEVER;
+    }
+  });
+
 /**
  * Every environment variable agentes.chat reads is declared here, exactly once.
  *
@@ -1226,6 +1240,64 @@ export const envVars = {
     description: "How often IMAP folders watched by routines are checked for new mail.",
     section: "Email for agents",
   },
+  AGENT_MAIL_API_KEY: {
+    schema: z.string().optional(),
+    description:
+      "Gives every agent an email address of its own, through MillionSend (its cloud, or a server of yours): a full access API key, not limited to a domain or an inbox. It goes with `AGENT_MAIL_API_URL`, `AGENT_MAIL_WEBHOOK_SECRET` and `AGENT_MAIL_DOMAIN`: set all four or none.",
+    section: "Email for agents",
+    secret: true,
+  },
+  AGENT_MAIL_API_URL: {
+    schema: z.url({ protocol: /^https?$/ }).optional(),
+    description:
+      "Address of that MillionSend's API, the same as its own `PUBLIC_API_URL`: emails' files are only downloaded from there, so an internal address brings the emails and none of their files.",
+    section: "Email for agents",
+    example: "https://api.millionsend.com",
+  },
+  AGENT_MAIL_WEBHOOK_SECRET: {
+    schema: z.string().optional(),
+    description:
+      "Signing secret of the MillionSend webhook that tells this server about agents' email. Point it at `{PUBLIC_URL}/api/webhooks/agent-mail`, for the events `inbox.email.received`, `inbox.email.quarantined`, `email.delivered`, `email.bounced` and `email.complained`.",
+    section: "Email for agents",
+    secret: true,
+  },
+  AGENT_MAIL_DOMAIN: {
+    schema: z
+      .string()
+      .regex(new RegExp(`^${HOST_NAME}$`), "must be a lower-case domain name such as agents.example.com")
+      .optional(),
+    description:
+      "Domain the agents' addresses are under, each workspace on a name of its own (`ada@acme.agents.example.com`): verified in that MillionSend, with receiving on and inboxes allowed on its subdomains. It needs an MX record for `*.agents.example.com`, not only for `agents.example.com`. Use one that has no other mailboxes.",
+    section: "Email for agents",
+    example: "agents.example.com",
+  },
+  AGENT_MAIL_ONLY_ORGS: {
+    schema: z
+      .string()
+      .optional()
+      .transform((value) =>
+        value
+          ?.split(",")
+          .map((entry) => entry.trim().toLowerCase())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.uuid()).optional()),
+    description:
+      "While you try it out: only the workspaces with these ids (separated by commas) have email addresses for agents. Unset (default): every workspace.",
+    section: "Email for agents",
+    example: "7eeb9517-aed7-40d7-ad65-500be42ed147",
+  },
+  AGENT_MAIL_OWN_DOMAIN_ORGS: {
+    schema: commaList(
+      (entry) => entry === "*" || z.uuid().safeParse(entry).success,
+      "must be workspace ids separated by commas, or *",
+      (entry) => entry.toLowerCase(),
+    ),
+    description:
+      "Which workspaces may put their agents' addresses on a domain of their own (`ada@example.com`): their ids, separated by commas, or `*` for every one. Unset (default): none. Each such domain is added to the MillionSend team of `AGENT_MAIL_API_KEY`, and counts toward what that team may have.",
+    section: "Email for agents",
+    example: "*",
+  },
   EMAIL_REPLY_TO: {
     schema: z.string().optional(),
     description: "Optional Reply-To address for transactional emails.",
@@ -1237,18 +1309,7 @@ export const envVars = {
     section: "Email",
   },
   FIREBASE_SERVICE_ACCOUNT: {
-    schema: z
-      .string()
-      .optional()
-      .transform((value, ctx) => {
-        if (value === undefined) return value;
-        try {
-          return parseServiceAccount(value);
-        } catch (error) {
-          ctx.addIssue({ code: "custom", message: (error as Error).message });
-          return z.NEVER;
-        }
-      }),
+    schema: ServiceAccountKey,
     description:
       "Android pushes straight to Firebase Cloud Messaging: the JSON key of a service account of the Firebase project the Android app is built with (Firebase console › Project settings › Service accounts), as the file's contents or base64 of the file. Only for a server that sends with its own Firebase project (`PUSH_SENDER`) or runs the push relay (`PUSH_RELAY_SERVE`); the app from the stores is reached through the relay.",
     section: "Push",
@@ -1576,7 +1637,7 @@ export const envVars = {
   VOICE_WHO_MODEL: {
     schema: z.enum(["reply", "router"]).optional(),
     description:
-      "Which model decides who answers each person's turn in a call (ADR 0298): `reply`, the calls' reply model (`VOICE_REPLY_*`, else the workspace's small model), or `router`, the router's fast judge. Each decision goes through the Model Gateway, recorded as router usage with the workspace and the agent. No answer in time means no agent answers that turn. Default: `reply`. `router` needs a calibrated router judge.",
+      "Which model decides who answers each person's turn in a call (ADR 0298), in the workspaces the voice service's `ownAiOrgs` leaves out: in the others the agents' own AI decides, never the server's. `reply`, the calls' reply model (`VOICE_REPLY_*`, else the workspace's small model), or `router`, the router's fast judge. Each decision goes through the Model Gateway, recorded as router usage with the workspace and the agent. No answer in time means no agent answers that turn. Default: `reply`. `router` needs a calibrated router judge.",
     section: "Chat",
     example: "reply",
   },
@@ -1591,20 +1652,26 @@ export const envVars = {
     example: "assistant@example.com",
   },
   MEETING_CALENDAR_KEY: {
-    schema: z
-      .string()
-      .optional()
-      .transform((value, ctx) => {
-        if (value === undefined) return value;
-        try {
-          return parseServiceAccount(value);
-        } catch (error) {
-          ctx.addIssue({ code: "custom", message: (error as Error).message });
-          return z.NEVER;
-        }
-      }),
+    schema: ServiceAccountKey,
     description:
       "The JSON key of a Google service account that may act as `MEETING_CALENDAR_ADDRESS` (domain-wide delegation, scope `https://www.googleapis.com/auth/calendar.events`), as the file's contents or base64 of the file. Only with `MEETING_CALENDAR_ADDRESS`.",
+    section: "Chat",
+    secret: true,
+  },
+  MEETING_GOOGLE_ADDRESS: {
+    schema: z
+      .email()
+      .transform((e) => e.toLowerCase())
+      .optional(),
+    description:
+      "The Google account the assistant is in Google Meet with (ADR 0298): as it, this server asks Google which Google account is behind each person of a meeting the assistant is in, and so recognises the members of the workspace there. Only on agentes.chat Cloud, the one that sends the assistant to outside meetings. Set together with `MEETING_GOOGLE_KEY`; needs `VOICE_SERVICE_URL`, and does nothing without `GOOGLE_CLIENT_ID`. Unset (default): nobody is recognised in a meeting.",
+    section: "Chat",
+    example: "assistant@example.com",
+  },
+  MEETING_GOOGLE_KEY: {
+    schema: ServiceAccountKey,
+    description:
+      "The JSON key of a Google service account that may act as `MEETING_GOOGLE_ADDRESS` (domain-wide delegation, scope `https://www.googleapis.com/auth/meetings.space.readonly`), as the file's contents or base64 of the file. Only with `MEETING_GOOGLE_ADDRESS`.",
     section: "Chat",
     secret: true,
   },
@@ -1806,7 +1873,7 @@ export const envVars = {
   WAKE_AT_RUN_START: {
     schema: z.stringbool().default(false),
     description:
-      "Asks a workspace's computer in standby to wake as soon as a person's message, an integration's post or the router's pick starts a run of an agent that thinks on it (a command-line brain), instead of once the run's job is picked up and its context built, so the wake overlaps them. Not for an agent that thinks with the API, one on hold, or a workspace that can't work. Off (default): the run asks when it lines up for the computer. Only matters with `MACHINE_PROVISIONING=external`.",
+      "Asks a workspace's computer in standby to wake as soon as a person's message, an integration's post or the router's pick starts a run of an agent that thinks on it (a command-line brain), and any other run as soon as its job is picked up, instead of once its context is built, so the wake overlaps them. Not for an agent that thinks with the API, one on hold, or a workspace that can't work. Off (default): the run asks when it lines up for the computer. Only matters with `MACHINE_PROVISIONING=external`.",
     section: "Operator",
   },
   TELEMETRY: {

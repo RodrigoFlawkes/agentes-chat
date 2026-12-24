@@ -25,6 +25,7 @@ import { useLive, useLiveStore } from "@/realtime/context";
 import { SiteIcon } from "./browser/SiteIcon";
 import { useOrg } from "./org-context";
 import { type RequestAnswer, RequestCard, RequestChoices, useExpired } from "./RequestCard";
+import { SecretInput } from "./SecretInput";
 
 /**
  * An agent asks for several logins and keys at once (`request_secret` with `items`): one card that walks the person
@@ -207,15 +208,12 @@ export function SecretItemsCard({ request, runId = null }: { request: SecretRequ
                       data-1p-ignore
                     />
                   )}
-                  <Input
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
+                  <SecretInput
                     value={value}
                     placeholder={t(item.kind === "login" ? "vault.field.password" : "secret.items.keyPlaceholder")}
                     aria-label={itemLabel}
                     invalid={Boolean(error)}
-                    onChange={(e) => setValue(e.target.value)}
+                    onValue={setValue}
                     data-1p-ignore
                   />
                 </div>

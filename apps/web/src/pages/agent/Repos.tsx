@@ -38,7 +38,7 @@ import {
 } from "@agenteschat/ui";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { LoadingLine } from "@/components/Loading";
+import { ErrorState, LoadingLine } from "@/components/Loading";
 import { useOrg } from "@/components/org-context";
 import { navigateAway } from "@/lib/navigate";
 import { ChangedTag, useAgentEdit, WasLine } from "./context";
@@ -267,7 +267,9 @@ function MergeRepoDialog({ chosen, onClose }: { chosen: string[]; onClose: () =>
           <LoadingLine width={220} />
         </div>
       ) : listing.isError ? (
-        <p className="ac-dialog__empty">{t("repos.unavailable")}</p>
+        <div className="ac-dialog__body">
+          <ErrorState message={t("repos.unavailable")} onRetry={() => void listing.refetch()} />
+        </div>
       ) : (
         <Locked when={save.isPending}>
           <DialogSearchList
@@ -277,7 +279,7 @@ function MergeRepoDialog({ chosen, onClose }: { chosen: string[]; onClose: () =>
             searchPlaceholder={t("repos.search")}
             listLabel={t("repos.merge.label")}
             isEmpty={shown.length === 0}
-            emptyText={query ? t("repos.noMatch", { q }) : t("repos.none")}
+            emptyText={query ? t("common.noMatch", { q }) : t("repos.none")}
           >
             {shown.map((name) => (
               <label key={name} htmlFor={id(name)} className="scope-row">
@@ -440,7 +442,9 @@ export function RepoDialog({
           <LoadingLine width={220} />
         </div>
       ) : listing.isError ? (
-        <p className="ac-dialog__empty">{t("repos.unavailable")}</p>
+        <div className="ac-dialog__body">
+          <ErrorState message={t("repos.unavailable")} onRetry={() => void listing.refetch()} />
+        </div>
       ) : (
         <DialogSearchList
           query={q}
@@ -451,7 +455,7 @@ export function RepoDialog({
           isEmpty={!matches}
           emptyText={
             <span className="agp-repodialog__empty">
-              <b>{query ? t("repos.noMatch", { q }) : t("repos.none")}</b>
+              <b>{query ? t("common.noMatch", { q }) : t("repos.none")}</b>
               <span className="small muted">{t("repos.noMatchHelp")}</span>
               {canInstall && (
                 <Button

@@ -87,6 +87,7 @@ import {
   fileSharedSql,
   taskReaderSql,
 } from "./task-access";
+import { hasScope } from "./tools/scopes";
 
 const { artifacts, artifactVersions, channels, channelMembers } = schema;
 
@@ -1273,7 +1274,7 @@ async function agentReaches(
     if (a.share === "everyone" || (a.createdByType === "agent" && a.createdById === actor.agentId)) return true;
     return namedWhereSeen(db, actor, orgId, a);
   }
-  if (!(await agentSearchChannels(db, orgId, actor.agentId, actor.channelId)).includes(a.channelId)) {
+  if (!(await agentSearchChannels(db, orgId, actor.agentId, actor.channelId, actor.runId)).includes(a.channelId)) {
     const person = await runPerson(db, orgId, actor.runId ?? undefined);
     if (person !== null && (await requesterSharedChannels(db, orgId, actor.agentId, person)).includes(a.channelId))
       return true;
@@ -2112,9 +2113,49 @@ export async function createFileArtifactFromBlob(
   return artifact;
 }
 
+/**
+ * The file this agent already has in its conversation under the name a new one would get (`title`, or the path's file
+ * name with none given), of a kind that keeps versions: the newest.
+ */
+export async function sameFileHere(
+  db: Database,
+  place: { orgId: string; agentId: string; channelId: string },
+  file: { path: string; title: string; kinds: ArtifactKind[] },
+): Promise<{ id: string; kind: ArtifactKind; title: string; version: number } | null> {
+  const base = cleanFileName(file.path);
+  // A folder goes as its .zip.
+  const names = file.title ? [file.title.trim()] : [base, `${base}.zip`];
+  const rows = await db
+    .select({ artifact: artifacts, version: artifactVersions })
+    .from(artifacts)
+    .innerJoin(
+      artifactVersions,
+      and(eq(artifactVersions.artifactId, artifacts.id), eq(artifactVersions.version, artifacts.currentVersion)),
+    )
+    .where(
+      and(
+        eq(artifacts.orgId, place.orgId),
+        eq(artifacts.channelId, place.channelId),
+        eq(artifacts.createdByType, "agent"),
+        eq(artifacts.createdById, place.agentId),
+        isNull(artifacts.deletedAt),
+        inArray(artifacts.kind, file.kinds),
+        or(inArray(artifacts.title, names), file.title ? undefined : inArray(artifactVersions.fileName, names)),
+      ),
+    )
+    .orderBy(desc(artifacts.updatedAt))
+    .limit(10);
+  const same = rows.find(
+    ({ artifact, version }) =>
+      artifact.kind !== "file" || keepsVersions(fileContent(version, null), artifact.currentVersion),
+  )?.artifact;
+  return same ? { id: same.id, kind: same.kind, title: same.title, version: same.currentVersion } : null;
+}
+
 /** The `file` a new version of these may go to: one the actor writes, of a kind that keeps versions. */
 export async function versionedFile(deps: ArtifactDeps, actor: ArtifactActor, orgId: string, artifactId: string) {
   const current = await writable(deps, actor, orgId, artifactId);
+  if (isLiveArtifactKind(current.kind)) throw liveOnly(current.kind);
   if (current.kind !== "file") {
     throw new ValidationError(`this artifact is a ${current.kind}, not an uploaded file`);
   }
@@ -2182,6 +2223,7 @@ async function sharedDriveRefusal(
     .select({ kind: channels.kind, visibility: channels.visibility })
     .from(channels)
     .where(eq(channels.id, a.channelId as string));
+  if (!(await hasScope(db, orgId, actor.agentId, null, "drive:write"))) return "this agent may not add to the Drive";
   if (here?.kind === "channel" && here.visibility === "public") return null;
   const runId = actor.runId ?? "";
   if (runId && (await answersAgentsOnly(db, orgId, runId))) {
@@ -2842,7 +2884,7 @@ async function artifactScope(db: Database, actor: ArtifactActor, orgId: string, 
       eq(artifacts.conversationChannelId, actor.channelId),
     );
     dm = await agentsDmReads(db, orgId, actor.channelId, () => readerOfRun(db, orgId, actor.runId));
-    visible = await agentSearchChannels(db, orgId, actor.agentId, actor.channelId);
+    visible = await agentSearchChannels(db, orgId, actor.agentId, actor.channelId, actor.runId);
     if (await agentRoom(db, orgId, actor.channelId)) ownRoom = madeInRoomSql(actor.channelId);
     if (filters.requesterUserId) {
       const shared = await requesterSharedChannels(db, orgId, actor.agentId, filters.requesterUserId);

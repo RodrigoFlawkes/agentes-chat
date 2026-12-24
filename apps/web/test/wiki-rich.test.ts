@@ -87,7 +87,7 @@ describe("the wiki's visual editor", () => {
     root.innerHTML +=
       '<div>Um <b>negrito</b> e <span style="font-style: italic">itálico</span>.</div><h3>Sub</h3><ul><li>um<ul><li>dois</li></ul></li></ul><table><tr><th>A|B</th></tr><tr><td>1</td></tr></table>';
     expect(save()).toBe(
-      "Começo.\n\nUm **negrito** e _itálico_.\n\n## Sub\n\n- um\n  - dois\n\n| A∣B |\n| --- |\n| 1 |",
+      "Começo.\n\nUm **negrito** e _itálico_.\n\n## Sub\n\n- um\n  - dois\n\n| A\\|B |\n| --- |\n| 1 |",
     );
   });
 

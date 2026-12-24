@@ -53,6 +53,8 @@ export const calls = pgTable(
      */
     stageAgentId: uuid().references(() => agents.id, { onDelete: "set null" }),
     stageFileId: uuid().references(() => artifacts.id, { onDelete: "set null" }),
+    /** When a guest last came in: what its agents heard and were asked before it is not for the guest. */
+    freshAt: timestamp({ withTimezone: true }),
   },
   (t) => [
     uniqueIndex("calls_one_live").on(t.channelId).where(sql`${t.state} = 'live'`),
@@ -99,7 +101,10 @@ export const callParticipants = pgTable(
      */
     screenBy: text().$type<"ask" | "work" | "stopped" | "empty">(),
     invitedByUserId: text().references(() => users.id, { onDelete: "set null" }),
+    /** People only, brought into a direct conversation's live call from outside it: they get the call and nothing else of it. */
+    guest: boolean().notNull().default(false),
     joinedAt: timestamp({ withTimezone: true }),
+    /** Null in a guest's `left` seat: they pressed Leave, so they come back as someone new. One who dropped may be back. */
     leftAt: timestamp({ withTimezone: true }),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
@@ -133,6 +138,8 @@ export const callUtterances = pgTable(
       .notNull()
       .references(() => calls.id, { onDelete: "cascade" }),
     speaker: text().notNull(),
+    /** Who said it as an outside meeting's page names them, whose sound is one speaker (`u:meet_<id>`). */
+    speakerName: text(),
     userId: text().references(() => users.id, { onDelete: "cascade" }),
     agentId: uuid().references(() => agents.id, { onDelete: "set null" }),
     startMs: integer().notNull(),

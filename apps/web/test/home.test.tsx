@@ -36,6 +36,14 @@ afterEach(() => {
 });
 
 const click = (el: Element) => act(async () => fireEvent.click(el));
+/** One item of the page header's ⋯. */
+const headPick = async (item: string) => {
+  const trigger = document.querySelector<HTMLElement>('.ac-pagehead__actions [aria-haspopup="menu"]');
+  trigger?.focus();
+  await act(async () => fireEvent.keyDown(trigger as HTMLElement, { key: "Enter" }));
+  await click(within(screen().getByRole("menu")).getByRole("menuitem", { name: item }));
+  await settle(2);
+};
 const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const soon = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
 
@@ -236,7 +244,7 @@ describe("Início", () => {
       expect(tile.getByRole("button", { name, expanded: false })).toBeTruthy();
     }
     expect(within(section(working)).getByRole("link", { name: "Abrir no gerenciador" })).toBeTruthy();
-    await click(screen().getByRole("button", { name: "Organizar" }));
+    await headPick("Organizar");
     expect(rows(waiting)).toHaveLength(4);
     expect(rows(working)).toHaveLength(1);
     await click(screen().getByRole("button", { name: "Pronto" }));
@@ -246,23 +254,18 @@ describe("Início", () => {
     expect(state.calls.some((c) => c.method === "dashboards.saveLayout")).toBe(false);
   });
 
-  test("empty tiles explain what appears here and let me go straight to the composer", async () => {
+  test("an empty tile is its heading and one line", async () => {
     const state = seedState();
     state.notifications = [];
     await renderApp(`/org/${ORG_ID}/home`, { api: backend(state) });
     await settle(6);
-    expect(section("Esperando você").textContent).toContain("Pedidos de aprovação, perguntas e menções");
-    expect(within(section("Esperando você")).getByRole("link", { name: "Caixa de entrada" }).getAttribute("href")).toBe(
-      `/org/${ORG_ID}/notifications`,
-    );
-    const working = within(section("Trabalhando agora"));
-    expect(working.getByText("Nenhum agente trabalhando agora")).toBeTruthy();
-    expect(working.getByText("Quando um agente começar uma tarefa, ela aparece aqui.")).toBeTruthy();
-    await click(working.getByRole("button", { name: "Peça a um agente" }));
-    expect(document.activeElement).toBe(within(section("Peça a um agente")).getByRole("textbox"));
+    expect(within(section("Esperando você")).getByText("Tudo em dia")).toBeTruthy();
+    expect(within(section("Trabalhando agora")).getByText("Nenhum agente trabalhando agora")).toBeTruthy();
+    for (const name of ["Esperando você", "Trabalhando agora"])
+      expect(within(section(name)).queryByRole("list")).toBeNull();
   });
 
-  test("the empty message waits for an answer and does not invite a member without an agent to send", async () => {
+  test("the empty message waits for an answer", async () => {
     const api = backend(seedState({ agents: [] }));
     const runs = Promise.withResolvers<WorkingRun[]>();
     api.working = { list: () => runs.promise };
@@ -273,7 +276,6 @@ describe("Início", () => {
     await act(async () => runs.resolve([]));
     await settle(4);
     expect(working.getByText("Nenhum agente trabalhando agora")).toBeTruthy();
-    expect(working.queryByRole("button", { name: "Peça a um agente" })).toBeNull();
   });
 
   test("what waits on me first, then who works, what got done and what comes next", async () => {
@@ -486,7 +488,7 @@ describe("what opens when the app starts", () => {
     const link = await renderApp(`/org/${ORG_ID}?connect=ai`, { api: backend(email) });
     await settle();
     expect(link.router.state.location.pathname).toBe(`/org/${ORG_ID}/home`);
-    expect(screen().getByRole("dialog", { name: "Adicionar IA" })).toBeTruthy();
+    expect(screen().getByRole("dialog", { name: "Conectar uma IA" })).toBeTruthy();
   });
 
   test("chosen in Settings › Account, not on Início, kept on the server for every device", async () => {

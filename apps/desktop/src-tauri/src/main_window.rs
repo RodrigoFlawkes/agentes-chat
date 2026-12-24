@@ -339,6 +339,9 @@ fn build(app: &AppHandle, page: Option<Url>) -> Result<(), String> {
     let on_nav = app.clone();
     let on_new = app.clone();
     let on_download = app.clone();
+    // Where each download under way goes, oldest first: macOS says only its address when it ends, and the
+    // same address may be under way twice.
+    let downloads = Mutex::new(Vec::<(Url, PathBuf)>::new());
     let on_load = app.clone();
     let on_title = app.clone();
     let on_permission = app.clone();
@@ -453,22 +456,25 @@ fn build(app: &AppHandle, page: Option<Url>) -> Result<(), String> {
             media_permission(kind, view.url().ok().as_ref(), site(&on_permission).as_ref())
         })
         .on_download(move |_, event| match event {
-            DownloadEvent::Requested { destination, .. } => match downloads_path(&on_download, destination) {
+            DownloadEvent::Requested { url, destination } => match downloads_path(&on_download, destination) {
                 Some(path) => {
+                    downloads.lock().unwrap_or_else(|e| e.into_inner()).push((url, path.clone()));
                     *destination = path;
                     true
                 }
                 None => false,
             },
-            DownloadEvent::Finished { path, success, .. } => {
-                if success {
-                    // Marked off the main thread: `xattr` is a program it would wait on.
-                    if let Some(p) = path.clone() {
-                        std::thread::spawn(move || quarantine(&p));
-                    }
-                    if let Some(name) = path.as_ref().and_then(|p| p.file_name()) {
-                        crate::menus::downloaded(&on_download, &name.to_string_lossy());
-                    }
+            DownloadEvent::Finished { url, path, success } => {
+                let mut under_way = downloads.lock().unwrap_or_else(|e| e.into_inner());
+                let started = under_way.iter().position(|(u, _)| *u == url).map(|i| under_way.remove(i).1);
+                drop(under_way);
+                let path = path.or(started);
+                if let Some(name) = path.as_ref().and_then(|p| p.file_name()) {
+                    crate::menus::downloaded(&on_download, &name.to_string_lossy(), success);
+                }
+                // Marked off the main thread: `xattr` is a program it would wait on.
+                if let Some(p) = path.filter(|_| success) {
+                    std::thread::spawn(move || quarantine(&p));
                 }
                 true
             }

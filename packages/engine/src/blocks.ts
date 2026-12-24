@@ -621,7 +621,7 @@ export function createBlockToolSource(deps: ArtifactDeps): ToolSource {
         });
         return {
           content: `The vote is in your reply. It closes on ${closesAt.toISOString()} or when everyone has voted, and you'll hear the result then. Say in a line what you're asking and end your turn.`,
-          data: { artifact: { id: a.id, version: a.version, title: a.title } },
+          data: { artifact: { id: a.id, version: a.version, title: a.title, waitsForVotes: true } },
         };
       } catch (error) {
         return failed(error);

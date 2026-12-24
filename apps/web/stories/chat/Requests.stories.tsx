@@ -1,4 +1,3 @@
-import type { CodingTask } from "@agenteschat/client";
 import type { ChatStyle } from "@agenteschat/client/lib/chat-look";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor } from "storybook/test";
@@ -17,11 +16,9 @@ const meta = {
         "components/ApprovalAsk.tsx",
         "components/ChatCards.tsx",
         "components/code/CodeSuggestionCard.tsx",
-        "components/code/CodingTaskCard.tsx",
         "components/code/CodingThread.tsx",
         "components/code/CodingIndicator.tsx",
         "components/ChannelSideSections.tsx",
-        "components/code/CodingSideSection.tsx",
       ],
     },
   },
@@ -421,7 +418,7 @@ export const DecidedInComfortable: StoryObj = screen(`/org/${ORG_ID}/dm/agent/${
   play: settled,
 });
 
-function codingTask(over: Partial<CodingTask>) {
+function codingTask(over: Parameters<typeof codingConversation>[0]) {
   return screen(`/org/${ORG_ID}/dm/agent/${ADA_ID}?thread=coding`, codingConversation(over));
 }
 
@@ -430,7 +427,7 @@ export const CodingReview: StoryObj = codingTask({
   state: "completed",
   provider: "orca",
   targetLabel: "devbox-02",
-  changes: { additions: 86, deletions: 24 },
+  changes: { files: 5, additions: 86, deletions: 24 },
   url: null,
   text: "The change covers guest carts and signed-in users.",
   prUrl: "https://example.com/shop/pull/17",
@@ -452,7 +449,7 @@ export const CodingOffline: StoryObj = codingTask({ state: "disconnected", text:
 export const CodingWorking: StoryObj = codingTask({
   state: "working",
   text: "Testing the fix in the browser.",
-  changes: { additions: 42, deletions: 11 },
+  changes: { files: 3, additions: 42, deletions: 11 },
   prUrl: "https://example.com/shop/pull/17",
   prState: "open",
   ci: "pending",
@@ -469,13 +466,12 @@ export const CodingParallel: StoryObj = screen(`/org/${ORG_ID}/dm/agent/${ADA_ID
   play: async () => {
     for (const app of ["t3", "orca"]) {
       const { link, bubble } = await waitFor(() => {
-        const mark = document.querySelector(`.coding-thread-line [data-mark="${app}"]`);
-        const link = mark?.closest(".coding-thread-line");
+        const mark = document.querySelector(`.coding-card [data-mark="${app}"]`);
+        const link = mark?.closest(".coding-card");
         const bubble = link?.closest(".ac-msg__body")?.querySelector(".ac-msg__text");
-        if (!bubble || !link) throw new Error(`Missing coding thread link for ${app}`);
+        if (!bubble || !link) throw new Error(`Missing the session card for ${app}`);
         return { link, bubble };
       });
-      // The button's whole hit area lights up when the thread opens.
       await expect(link.getBoundingClientRect().left).toBeCloseTo(bubble.getBoundingClientRect().left, 0);
     }
   },
@@ -507,7 +503,7 @@ export const CodingDetails: StoryObj = screen(`/org/${ORG_ID}/dm/agent/${ADA_ID}
   ...codingConversation({
     state: "completed",
     text: "The change covers guest carts and signed-in users.",
-    changes: { additions: 42, deletions: 11 },
+    changes: { files: 3, additions: 42, deletions: 11 },
     prUrl: "https://example.com/shop/pull/17",
     prState: "open",
     ci: "passed",
@@ -520,7 +516,7 @@ export const CodingDetails: StoryObj = screen(`/org/${ORG_ID}/dm/agent/${ADA_ID}
     });
     details.click();
     await waitFor(() => {
-      if (!document.querySelector(".coding-side__diff")) throw new Error("Waiting for Git changes");
+      if (!document.querySelector(".coding-panel__foot")) throw new Error("Waiting for the session");
     });
   },
 });
@@ -530,7 +526,7 @@ export const CodingThread: StoryObj = screen(
     {
       state: "working",
       text: "Both cases pass. I am checking the layout on mobile now.",
-      changes: { additions: 42, deletions: 11 },
+      changes: { files: 3, additions: 42, deletions: 11 },
       prUrl: "https://example.com/shop/pull/17",
       prState: "open",
       ci: "pending",

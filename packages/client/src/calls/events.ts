@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { keys } from "../api/keys";
 import { cacheMessageMeta } from "../api/queries";
+import type { Me } from "../api/types";
 import { callMeetingOf, callRecapOf, callRecordingOf, meetingInviteOf } from "../lib/call-card";
 import { SHARED_SEAT, screenId } from "../lib/seat";
 import { callKeys } from "./queries";
@@ -49,7 +50,7 @@ export function applyCallEvent(qc: QueryClient, orgId: string, event: { type: st
     void qc.invalidateQueries({ queryKey: callKeys.live(orgId) });
     return true;
   }
-  desktopsHeld(qc, orgId, call);
+  desktopsShown(qc, orgId, call);
   // The whole call comes with it: the list and the call's own row take it as is.
   qc.setQueryData<CallView[]>(callKeys.live(orgId), (list) => {
     if (!list) return list;
@@ -60,15 +61,25 @@ export function applyCallEvent(qc: QueryClient, orgId: string, event: { type: st
   return true;
 }
 
-/** An agent's computer changed hands in the call: whether I see it now is asked again. */
-function desktopsHeld(qc: QueryClient, orgId: string, call: CallView) {
+/**
+ * What decides whether I see an agent's computer in the call: who controls it, whether it is shared, and whether I am
+ * there while it is (I may see it through the call alone).
+ */
+function screenIn(call: CallView | undefined, agentId: string, meId: string | undefined): string {
+  const agent = call?.participants?.find((p) => p.kind === "agent" && p.id === agentId);
+  const here = call?.participants?.some((p) => p.kind === "person" && p.id === meId && p.state === "in");
+  return JSON.stringify([agent?.controlledBy ?? null, agent?.screenOn === true, agent?.screenOn === true && here]);
+}
+
+/** An agent's computer changed hands in the call, or is shared or not: whether I see it now is asked again. */
+function desktopsShown(qc: QueryClient, orgId: string, call: CallView) {
   const before =
     qc.getQueryData<CallView>(callKeys.one(orgId, call.id)) ??
     qc.getQueryData<CallView[]>(callKeys.live(orgId))?.find((c) => c.id === call.id);
+  const meId = qc.getQueryData<Me>(keys.me)?.user.id;
   for (const p of call.participants ?? []) {
     if (p.kind !== "agent") continue;
-    const held = before?.participants.find((b) => b.kind === "agent" && b.id === p.id)?.controlledBy ?? null;
-    if ((p.controlledBy ?? null) === held) continue;
+    if (screenIn(call, p.id, meId) === screenIn(before, p.id, meId)) continue;
     for (const seat of [null, SHARED_SEAT] as const) {
       void qc.invalidateQueries({ queryKey: keys.agentDesktop(orgId, screenId(p.id, seat)), exact: true });
     }
@@ -107,6 +118,14 @@ export function callRingEndedOf(event: { type: string }): string | null {
   if (event.type !== CALL_RING_ENDED) return null;
   const callId = (event as { callId?: unknown }).callId;
   return typeof callId === "string" ? callId : null;
+}
+
+/**
+ * `call.ring_ended` as `removed`: someone took me out of this call. Said to me alone, and only then, while a refusal may
+ * as well be the call's end: it answers a guest without a seat the same.
+ */
+export function callRemovedIn(event: { type: string }, callId: string): boolean {
+  return callRingEndedOf(event) === callId && (event as { reason?: unknown }).reason === "removed";
 }
 
 const RECORDING_STATES = new Set<string>(["starting", "recording", "processing", "ready", "failed"]);

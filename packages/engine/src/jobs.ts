@@ -11,7 +11,9 @@ import type {
   WebPushSender,
 } from "@agenteschat/adapters";
 import { and, count, eq, inArray, isNull, ne, queryTrace, schema, sql } from "@agenteschat/db";
+import { HANDLE_END } from "@agenteschat/tokens/handle-end";
 import { ACCOUNT_CONTACT_JOB, saveAccountContact } from "./account-contacts";
+import { agentMailJobHandlers } from "./agent-mail/jobs";
 import { AGENT_MEDIA_JOB, enqueueAgentMedia, maybeSendAgentMedia } from "./agent-media";
 import { AGENT_QUALITY_JOB, measureAgentQuality } from "./agent-quality";
 import { ACCOUNT_OPENED_JOB } from "./ai-accounts/serves";
@@ -26,7 +28,10 @@ import { type BrakeReport, brakeWakes, callableAgents, LATER_JOB, notCallableWhy
 import { HANDOFF_REMIND_JOB, remindBrowserHandoff } from "./browser/handoff";
 import { typingLogFor } from "./burst";
 import { sayRunAnswer } from "./calls/bridge";
+import { runCalendarJoins } from "./calls/calendar-joins";
 import {
+  CALENDAR_JOINS_JOB,
+  CALL_AI_JOB,
   CALL_RECAP_JOB,
   CALL_RING_TIMEOUT_JOB,
   CALL_SAY_JOB,
@@ -37,8 +42,10 @@ import {
   ringTimedOut,
   sweepCalls,
 } from "./calls/calls";
+import { watchAccounts } from "./calls/meeting-google";
 import { MEETING_INVITES_JOB, runMeetingInvites } from "./calls/meeting-invites";
-import { sweepMeetings } from "./calls/meetings";
+import { MEETING_UNPROVEN_JOB } from "./calls/meeting-proof";
+import { endProven, sweepMeetings } from "./calls/meetings";
 import { failCallRecap, postCallRecap } from "./calls/recap";
 import {
   CALL_RECORDING_LIMIT_JOB,
@@ -47,10 +54,12 @@ import {
   recordingStartTimedOut,
 } from "./calls/recordings";
 import { callScreenIdle } from "./calls/tools";
+import { lookAtCallAis } from "./calls/voice-ai";
 import { CHANNEL_DELETE_JOB, purgeChannel } from "./channel-deletion";
 import { announceJoins, CHANNEL_JOINED_JOB } from "./channel-joins";
 import { tellChannelLead } from "./channel-lead";
 import { CLI_RELEASES_JOB, type CliReleaseDeps, checkCliReleases } from "./cli-releases";
+import { CODING_REPORT, reportCodingTurn } from "./coding/bridge";
 import { CODING_POLL, pollCodingTask } from "./coding/tasks";
 import { COMPUTER_DOWN_JOB, noticeComputerDown } from "./computer-down";
 import { crowdedAgents, publishQueueChanged } from "./computer-queue";
@@ -143,7 +152,7 @@ import { NO_INTERNET_NOTICE_JOB, noticeAgentsNoInternet } from "./no-internet-no
 import { notifyAudienceNarrowed, notifyMessage } from "./notification-producers";
 import { ORG_FILES_PURGE_ATTEMPTS, ORG_FILES_PURGE_JOB, USER_FILES_PURGE_JOB } from "./organizations";
 import { outOfOfficeIds } from "./out-of-office";
-import { enqueue, type JobHandlers, type OutboxJob, PermanentJobError } from "./outbox";
+import { enqueue, isHandback, type JobHandlers, type OutboxJob, PermanentJobError } from "./outbox";
 import { checkParkedRun, EARLY_CHECK_JOB, scheduleParkedChecks } from "./parked-asks";
 import { PARTNER_WAITLIST_CONTACT_JOB, savePartnerWaitlistContact } from "./partner-waitlist";
 import { notifyPersonLimit, PERSON_LIMIT_JOB } from "./person-usage";
@@ -175,7 +184,6 @@ import { type AgentRun, NO_AI } from "./runs";
 import type { SandboxDeps } from "./sandbox";
 import { indexSource, reindexOrg } from "./search";
 import { activateDeliveredSecret, discardClosedSecret } from "./secrets";
-import type { SiteIcons } from "./site-icons";
 import { describeSkill, SKILL_DESCRIBE_JOB } from "./skill-library";
 import { runSkillUpdates, SKILL_UPDATES_JOB } from "./skill-updates";
 import type { SkillDeps } from "./skills";
@@ -277,8 +285,6 @@ export interface JobDeps extends RunExecutorDeps {
   githubApp?: GitHubAppAccess;
   /** People's mailboxes: job `org.delete` has Composio forget a workspace's mailboxes before its rows go. */
   mail?: MailAdapters | null;
-  /** Websites' icons (ADR 0278 §9): the sites a new message names; absent: none are fetched. */
-  siteIcons?: SiteIcons;
   /** The coding CLIs follow their vendors' releases (job `clis.releases`, ADR 0327); absent: never read. */
   cliReleases?: Omit<CliReleaseDeps, "db" | "pubsub">;
   /** What a deleted workspace leaves in the server's log (job `org.delete`). */
@@ -948,6 +954,7 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
       await queryTrace.run({ count: 0 }, () =>
         executeRun(deps, String(job.payload.runId), {
           ...ctx,
+          attempt: job.attempts,
           jobId: job.id,
           ...(wait ? { wait } : {}),
           ...(lineSince ? { lineSince } : {}),
@@ -1126,7 +1133,8 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
         await postCallRecap(recap, callId);
       } catch (error) {
         // The card says "writing" until the last try, then that the recap couldn't be written.
-        if (error instanceof PermanentJobError || job.attempts >= job.maxAttempts) await failCallRecap(recap, callId);
+        const last = error instanceof PermanentJobError || job.attempts >= job.maxAttempts;
+        if (last && !isHandback(error)) await failCallRecap(recap, callId);
         throw error;
       }
     },
@@ -1143,8 +1151,21 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
       const { inviteId } = job.payload;
       if (deps.calls) await runMeetingInvites(deps.calls, typeof inviteId === "string" ? inviteId : undefined);
     },
+    [MEETING_UNPROVEN_JOB]: async (job) => {
+      if (!deps.calls || !job.orgId) return;
+      const [id, userId] = [String(job.payload.meetingId), String(job.payload.userId)];
+      await endProven(deps.calls, id, userId);
+      void watchAccounts(deps.calls, { id, orgId: job.orgId });
+    },
+    [CALENDAR_JOINS_JOB]: async (job) => {
+      const { callId } = job.payload;
+      if (deps.calls) await runCalendarJoins(deps.calls, typeof callId === "string" ? callId : undefined);
+    },
     [CLI_RELEASES_JOB]: async () => {
       if (deps.cliReleases) await checkCliReleases({ db: deps.db, pubsub: deps.pubsub, ...deps.cliReleases });
+    },
+    [CALL_AI_JOB]: async (job) => {
+      if (deps.calls) await lookAtCallAis(deps.calls, String(job.payload.callId));
     },
     [CALL_SAY_JOB]: async (job) => {
       if (!deps.calls) return;
@@ -1455,6 +1476,19 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
         Number(job.payload.revision),
       );
     },
+    [CODING_REPORT]: async (job) => {
+      if (!deps.connectors) throw new Error("Missing coding connector services");
+      await reportCodingTurn(
+        { db: deps.db, pubsub: deps.pubsub, connectors: deps.connectors, hub: missions.hub, github: deps.githubApp },
+        orgOf(job),
+        {
+          id: String(job.payload.id),
+          runId: String(job.payload.runId),
+          since: Number(job.payload.since),
+          n: Number(job.payload.n),
+        },
+      );
+    },
     // A task start cut by a drop (or taken from the queue before a restart), once it can't still be underway: the
     // agent's journal on its computer settles it.
     "machine.task_start_check": async (job) => {
@@ -1504,6 +1538,8 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
     },
     // What else the right hand does by itself: each lane's own jobs (`right-hand-lane.ts`).
     ...lodiLaneHandlers(deps),
+    // Agents' own email (ADR 0333): their inboxes at the provider, what arrives, and what became of what they sent.
+    ...agentMailJobHandlers(deps),
     // Live files (ADR 0196): their changes folded into the state, and a version after a quiet spell.
     ...liveJobHandlers({ artifacts: deps.artifacts, pubsub: deps.pubsub, log: deps.log }),
     // Pictures asked for on a canvas (ADR 0197): made through the gateway, placed where their placeholders wait.
@@ -1631,8 +1667,10 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
   return handlers;
 }
 
+const OPENING_MENTIONS = new RegExp(`^\\s*((?:@[\\w.-]+${HANDLE_END}[\\s,]*)+)`);
+
 /** The message opens by addressing `handle` ("@ada …", after any other leading mentions). */
 export function opensWith(body: string, handle: string): boolean {
-  const lead = /^\s*((?:@[\w.-]+[\s,]*)+)/.exec(body)?.[1] ?? "";
+  const lead = OPENING_MENTIONS.exec(body)?.[1] ?? "";
   return (lead.match(/@([\w.-]+)/g) ?? []).some((m) => m.slice(1).toLowerCase() === handle.toLowerCase());
 }

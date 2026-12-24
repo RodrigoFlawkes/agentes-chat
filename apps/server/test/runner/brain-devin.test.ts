@@ -25,7 +25,7 @@ import {
 } from "../../runner/devin-home";
 import { parseDevinModels } from "../../runner/executors";
 import type { Spawn } from "../../runner/scope-gate";
-import { removeDirs, tempDir } from "./helpers";
+import { LINUX_ARGUMENT_BYTES, LONG_INSTRUCTIONS, longestArgument, removeDirs, tempDir } from "./helpers";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -334,6 +334,22 @@ function turnSetup() {
   return { root, home, ws, log, events, sessions, input, opts };
 }
 
+test.skipIf(!posix)("on Windows the CLI keeps a console nobody sees, so what it runs opens no window", async () => {
+  for (const [platform, detached] of [
+    ["win32", false],
+    ["darwin", true],
+  ] as const) {
+    const t = turnSetup();
+    const started: unknown[] = [];
+    const spawn = ((file, args, options) => {
+      started.push(options);
+      return fakeSpawn(file, args, options);
+    }) as typeof fakeSpawn;
+    await runDevinTurn(t.input, { ...t.opts, platform, spawn });
+    expect(started).toMatchObject([{ detached, windowsHide: true }]);
+  }
+});
+
 test.skipIf(!posix)(
   "a work turn: the variant as it starts, our bridge, the CLI's own command allowed, its output, the tokens",
   async () => {
@@ -503,3 +519,14 @@ test.skipIf(!posix)(
   },
   20_000,
 );
+
+test.skipIf(!posix)("200 KB of instructions reach Devin whole, never in an argument", async () => {
+  const t = turnSetup();
+  await runDevinTurn({ ...t.input, system: LONG_INSTRUCTIONS }, t.opts);
+  expect(t.events.at(-1)).toMatchObject({ type: "done" });
+  const log = logOf(t.log);
+  expect(longestArgument(log.find((l) => l.start)?.args)).toBeLessThan(LINUX_ARGUMENT_BYTES);
+  expect(log.find((l) => l.method === "session/prompt" && l.text !== undefined)?.text).toBe(
+    `${LONG_INSTRUCTIONS}\n\nrun the tests`,
+  );
+});

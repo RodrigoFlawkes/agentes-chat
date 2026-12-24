@@ -86,7 +86,7 @@ export function WithWho() {
 
   return (
     <Card as="section" className="agp-card" aria-labelledby="ov-with">
-      <CardHead id="ov-with" icon="members" title={t("agentPage.ficha.with")} />
+      <CardHead id="ov-with" icon="members" title={t("agentPage.ficha.with", g)} />
       <SettingRows>
         {ownerShown && (
           <SettingRow id="agent-owner" title={t("newAgent.owner")} value={ownerValue} onOpen={() => setOpen("owner")} />
@@ -110,14 +110,14 @@ export function WithWho() {
         <SettingRow
           id="agent-channels"
           title={t("newAgent.channels")}
-          status={channels.length ? channels.map((c) => `#${c.name}`).join(", ") : t("agentPage.none")}
+          value={channels.length ? channels.map((c) => `#${c.name}`).join(", ") : t("agentPage.none")}
           onOpen={() => setOpen("channels")}
         />
         {mine.length > 0 && (
           <SettingRow
             id="agent-routines"
             title={t("agentPage.overview.routines")}
-            status={[mine.map((r) => r.name).join(", "), nextLine].filter(Boolean).join(" · ")}
+            value={[mine.map((r) => r.name).join(", "), nextLine].filter(Boolean).join(" · ")}
             onOpen={() => setOpen("routines")}
           />
         )}
@@ -139,7 +139,7 @@ export function WithWho() {
         title={t("audience.title", g)}
         fields={["audience"]}
       >
-        <AudienceEditor layout="rows" />
+        <AudienceEditor />
       </EditDialog>
       <EditDialog
         open={open === "editors"}
@@ -147,7 +147,7 @@ export function WithWho() {
         title={t("editors.title", g)}
         fields={["editors"]}
       >
-        <EditorsEditor layout="rows" />
+        <EditorsEditor note />
       </EditDialog>
       <EditDialog
         open={open === "channels"}

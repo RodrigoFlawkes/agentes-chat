@@ -4,9 +4,9 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import { useTranslation } from "react-i18next";
 import { Alert } from "react-native";
 import { lastCookie, readCookie } from "@/lib/auth";
+import { keepWhileActive } from "@/lib/keep-while-active";
 import { serverUrl } from "@/lib/server";
 import { createSocketFactory } from "@/lib/socket";
-import { keepWhileActive } from "@/lib/useAppActive";
 import { useOrgIdMaybe } from "./org";
 import { catchUpQueries } from "./query";
 

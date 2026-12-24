@@ -264,8 +264,8 @@ function inlineOf(n: Node, br: string): string {
   return inner;
 }
 
-/** A cell's text: one line, and no "|" that would split the row. */
-const cell = (el: Element | undefined) => (el ? inlineMarkdown(el).trim().replace(/\|/g, "∣") : "");
+/** A cell's text: one line, each "|" escaped so it doesn't split the row. */
+const cell = (el: Element | undefined) => (el ? inlineMarkdown(el).trim().replaceAll("|", "\\|") : "");
 
 function tableMarkdown(table: HTMLTableElement): string {
   const rows = Array.from(table.rows);

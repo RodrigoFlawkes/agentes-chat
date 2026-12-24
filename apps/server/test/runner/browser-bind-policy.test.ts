@@ -342,6 +342,23 @@ test("in the background: a check past its deadline is stopped, its lane goes on,
   await ready("agent-20002");
 });
 
+test("in the background: a check that says no is told with its agent; one with no answer in time isn't", async () => {
+  const users = [20001, 20002].map((uid) => ({ id: `agent-${uid}`, user: `ag-0000${uid}`, uid }));
+  const told: [string, string][] = [];
+  const ready = prepareAgentsInBackground(
+    users,
+    async (u) => {
+      if (u.uid === 20002) await new Promise(() => {});
+      throw new Error("Failed to listen at ::1");
+    },
+    { uidRange: [20000, 20999] },
+    () => {},
+    { deadlineMs: 20, onFailed: (id, err) => told.push([id, (err as Error).message]) },
+  );
+  await Promise.all(users.map((u) => ready(u.id)));
+  expect(told).toEqual([["agent-20001", "Failed to listen at ::1"]]);
+});
+
 test("in the background: the session's end stops the running checks and starts no other", async () => {
   const users = [20001, 20002, 20003].map((uid) => ({ id: `agent-${uid}`, user: `ag-0000${uid}`, uid }));
   const started: AbortSignal[] = [];
@@ -449,4 +466,19 @@ test("root's decoys: bound before Bun.listen returns, and a handshake completes 
     decoys.close();
   }
   expect(connect("127.0.0.1", decoys.ports[0])).toBe("refused");
+});
+
+test("root's decoys on a computer with no ::1: 127.0.0.1's alone; a ::1 it has but can't listen on refuses the launch", () => {
+  const stopped: string[] = [];
+  const open = (host: string) => {
+    if (host === "::1") throw new Error("Failed to listen at ::1");
+    return { port: 41000, stop: () => void stopped.push(host) };
+  };
+  const decoys = rootDecoys(open, () => false);
+  expect(decoys.ports).toEqual([41000, 0]);
+  expect(stopped).toEqual([]);
+  decoys.close();
+  expect(stopped).toEqual(["127.0.0.1"]);
+  expect(() => rootDecoys(open, () => true)).toThrow("Failed to listen at ::1");
+  expect(stopped).toEqual(["127.0.0.1", "127.0.0.1"]);
 });

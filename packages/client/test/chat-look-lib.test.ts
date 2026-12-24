@@ -9,6 +9,7 @@ import {
   mineOnRight,
   openAtOf,
   opensAtLastRead,
+  phoneLookOf,
   textSizeOf,
   unreadThreadRootId,
 } from "../src/lib/chat-look";
@@ -53,6 +54,17 @@ test("channels and DMs keep their own style and color choices across devices", (
   expect(chatLookOf({ dmTone: "strong", channelTone: "light" }, false)).toEqual({ style: "bubbles", tone: "light" });
 });
 
+test("the phone opens on the page look, in a channel and in a DM, and a look the person chose wins there too", () => {
+  for (const dm of [false, true]) {
+    expect(phoneLookOf(undefined, dm)).toEqual({ style: "comfortable", tone: "light" });
+    expect(phoneLookOf({ textSize: "lg" }, dm)).toEqual({ style: "comfortable", tone: "light" });
+  }
+  const prefs = { channelStyle: "bubbles", channelTone: "strong", dmTone: "strong" } as const;
+  expect(phoneLookOf(prefs, false)).toEqual({ style: "bubbles", tone: "strong" });
+  expect(phoneLookOf(prefs, true)).toEqual({ style: "comfortable", tone: "strong" });
+  expect(phoneLookOf({ dmStyle: "left" }, true)).toEqual({ style: "left", tone: "light" });
+});
+
 test("my rows stand apart only in the styles that keep the right side", () => {
   expect(["comfortable", "left", "bubbles", "compact"].map((s) => mineOnRight(s as never))).toEqual([
     true,
@@ -90,6 +102,10 @@ test("the first unread message is past the read mark and not mine", () => {
   expect(firstUnreadId(list, "2026-11-05T10:30:00.000Z", "me")).toBe("c");
   expect(firstUnreadId(list, "2026-11-05T12:30:00.000Z", "me")).toBeNull();
   expect(firstUnreadId(list, null, "me")).toBe("a");
+  // An answer to my own AI app is not unread for me, and is for anyone else.
+  const forApp = list.map((m) => ({ ...m, meta: m.id === "a" ? { answersAppOf: "me" } : {} }));
+  expect(firstUnreadId(forApp, null, "me")).toBe("c");
+  expect(firstUnreadId(forApp, null, "bia")).toBe("a");
 });
 
 test("opened with an unread reply in a thread and nothing new at the end: the thread's root to bring into view", () => {
@@ -114,6 +130,18 @@ test("opened with an unread reply in a thread and nothing new at the end: the th
       "me",
     ),
   ).toBe("other");
+  // One with something for me before a later one with none.
+  expect(
+    unreadThreadRootId(
+      list,
+      [
+        { ...thread("root", ada, "2026-11-05T12:00:00.000Z"), unread: 1 },
+        { ...thread("other", ada, "2026-11-05T13:00:00.000Z"), unread: 0 },
+      ],
+      read,
+      "me",
+    ),
+  ).toBe("root");
   // A reply before my read, my own reply, and a thread with no reply: nothing to bring.
   expect(unreadThreadRootId(list, [thread("root", ada, "2026-11-05T10:30:00.000Z")], read, "me")).toBeNull();
   expect(unreadThreadRootId(list, [thread("root", me, "2026-11-05T12:00:00.000Z")], read, "me")).toBeNull();

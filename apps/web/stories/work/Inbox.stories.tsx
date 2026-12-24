@@ -68,6 +68,16 @@ const items = () => [
     updatedAt: ago(60 * 24),
     createdAt: ago(60 * 24),
   }),
+  notification({
+    id: "n-routine-ai",
+    kind: "routine_stalled",
+    actors: [{ type: "agent", id: ATLAS_ID }],
+    source: { routineId: "r-2", machineId: "mac-1", label: "Weekly summary" },
+    latest: { title: "Weekly summary", text: "Studio Mac", reason: "waiting_ai" },
+    readAt: ago(60 * 20),
+    updatedAt: ago(60 * 25),
+    createdAt: ago(60 * 25),
+  }),
 ];
 
 export const Everything: StoryObj = screen(path, { state: { notifications: items() } });
@@ -100,7 +110,7 @@ export const Today: StoryObj = screen(path, {
   play: async () => {
     const summary = await page().findByRole("button", { name: /Today.s summary/ }, { timeout: 5000 });
     if (!summary.hasAttribute("aria-current")) await userEvent.click(summary);
-    await expect(await page().findByRole("button", { name: "Review 3 pending items" })).toBeVisible();
+    await expect(await page().findByRole("button", { name: "Review" })).toBeVisible();
   },
 });
 
@@ -203,7 +213,7 @@ export const ApprovalDriveTrash: StoryObj = screen(`${path}?approval=ap-trash`, 
     return s;
   },
   play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Request details" }, { timeout: 5000 }));
+    await userEvent.click(await page().findByRole("button", { name: "See details" }, { timeout: 5000 }));
     await expect(await page().findByText("Q3 draft, Kickoff notes", undefined, { timeout: 5000 })).toBeVisible();
   },
 });

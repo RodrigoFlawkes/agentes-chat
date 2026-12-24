@@ -7,7 +7,7 @@ import { parseChart } from "@agenteschat/client/lib/chart";
 import { cleanup, render as draw, fireEvent, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { I18nextProvider } from "react-i18next";
-import { ChartView } from "@/components/ChartBlock";
+import { ChartOrCode, ChartView } from "@/components/ChartBlock";
 import { createI18n } from "@/i18n";
 
 afterEach(cleanup);
@@ -126,4 +126,24 @@ describe("bar charts of several series", () => {
     expect(container.querySelector(".chart-bars")).not.toBeNull();
     expect(container.querySelector(".chart-series")).toBeNull();
   });
+});
+
+test("a block that can't be drawn shows its data as a table, never its JSON", () => {
+  const { container } = render(
+    <ChartOrCode
+      text={JSON.stringify({
+        type: "radar",
+        title: "Orders",
+        labels: ["Mon", "Tue"],
+        series: [{ name: "Online", values: [3, null] }],
+      })}
+    />,
+  );
+  expect([...container.querySelectorAll("tr")].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
+    ["Item", "Online"],
+    ["Mon", "3"],
+    ["Tue", ""],
+  ]);
+  expect(container.textContent).toContain("Orders");
+  expect(container.textContent).not.toContain("{");
 });

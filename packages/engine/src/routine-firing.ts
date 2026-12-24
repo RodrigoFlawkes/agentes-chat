@@ -8,7 +8,7 @@ import { enqueue } from "./outbox";
 import { deferEventRun } from "./routine-events";
 import { endRoutineRun } from "./routine-ledger";
 import { endOpenRoutineRun, pauseRoutine, ROUTINE_CATCH_UP_MS, routineJobAlive } from "./routine-state";
-import type { AgentRun } from "./runs";
+import { type AgentRun, waitsForComputer } from "./runs";
 
 const { routines, routineRuns, agentRuns, agentRunSteps, machines } = schema;
 
@@ -95,7 +95,7 @@ async function endWithRun(
   deps: FiringDeps,
   rr: Pick<RunRow, "id" | "orgId" | "routineId">,
   seen: AgentRunRow | null,
-  end: { status: "canceled" | "superseded" | "missed"; code: string; byUserId?: string | null },
+  end: { status: "canceled" | "superseded" | "missed" | "failed"; code: string; byUserId?: string | null },
 ) {
   await endRoutineRun(deps, { orgId: rr.orgId, routineId: rr.routineId, routineRunId: rr.id }, end);
   const ar = seen ?? (await agentRunOfRoutineRun(deps.db, rr.id));
@@ -123,13 +123,21 @@ async function agentRunOfRoutineRun(db: Database, routineRunId: string): Promise
  * fails on its own), whatever the computer does meanwhile: one that is online but can't take the turn
  * (an old runner, its plan's limit, signed out) stays connected, and must not notify every slot.
  */
-async function stalled(deps: FiringDeps, routineId: string, orgId: string, machineId: string) {
+async function stalled(
+  deps: FiringDeps,
+  routineId: string,
+  orgId: string,
+  machineId: string,
+  /** The wait's code (`waitsForComputer`). */
+  code: string | undefined,
+) {
   const [m] = await deps.db.select({ name: machines.name }).from(machines).where(eq(machines.id, machineId));
   await notifyRoutineStalled(deps, {
     orgId,
     routineId,
     machineId,
     machineName: m?.name ?? "",
+    ai: !waitsForComputer(code),
     outageKey: await outageKey(deps, routineId),
   }).catch(() => {});
 }
@@ -168,20 +176,22 @@ export async function routineRunWaitingForComputer(
   deps: FiringDeps,
   run: Pick<AgentRun, "id" | "orgId" | "background">,
   machineId: string,
+  code: string,
 ) {
   if (!run.background) return;
   const [rr] = await deps.db
     .select({ routineId: routineRuns.routineId })
     .from(routineRuns)
     .where(and(eq(routineRuns.orgId, run.orgId), eq(routineRuns.agentRunId, run.id)));
-  if (rr) await stalled(deps, rr.routineId, run.orgId, machineId);
+  if (rr) await stalled(deps, rr.routineId, run.orgId, machineId, code);
 }
 
 /**
  * One run at a time per routine (§6.3, §6.4), checked when a slot starts. Earlier runs still open:
  * - queued with a live job, or being started, or working: the slot is `skipped` (`previous_running`);
- * - waiting for the agent's computer: it gives way (`superseded`, `waiting_computer`), the freshest
- *   slot is the one that runs when the computer is back, and the routine's people hear it once;
+ * - waiting for the agent's computer: it gives way (`superseded`, `waiting_computer`, or `waiting_ai` when
+ *   the computer is there and the agent's AI couldn't run on it), the freshest slot is the one that runs
+ *   when the wait ends, and the routine's people hear it once;
  * - waiting for a person (an approval, an answer) since before the previous slot: it gives way
  *   (`superseded`; its approvals expire); a newer wait keeps it and the slot is `previous_waiting`,
  *   as does a wait on its plan's owner (`insertPlanAsk`) however old: that ask expires on its own;
@@ -234,7 +244,7 @@ export async function makeWayForRun(
     if (!ar || !ACTIVE_RUN.includes(ar.status)) continue;
     // Working, but nothing has moved in it for `ROUTINE_STALL_MS`: it is let go and this slot runs.
     if (ar.status === "running" && goneQuiet(work, now)) {
-      await endWithRun(deps, rr, ar, { status: "canceled", code: "stalled" });
+      await endWithRun(deps, rr, ar, { status: "failed", code: "stalled" });
       continue;
     }
     if (ar.status === "queued" || ar.status === "running") return blocked("previous_running");
@@ -256,8 +266,9 @@ export async function makeWayForRun(
     // In line for room on an online computer: it keeps its place and this slot gives way.
     if (ar.status === "waiting_input" && usageWait?.code === "busy") return blocked("previous_waiting");
     if (ar.status === "waiting_input" && ar.waitingMachineId) {
-      await endWithRun(deps, rr, ar, { status: "superseded", code: "waiting_computer" });
-      await stalled(deps, routine.id, routine.orgId, ar.waitingMachineId);
+      const code = waitsForComputer(usageWait?.code) ? "waiting_computer" : "waiting_ai";
+      await endWithRun(deps, rr, ar, { status: "superseded", code });
+      await stalled(deps, routine.id, routine.orgId, ar.waitingMachineId, usageWait?.code);
       continue;
     }
     // Waiting on its plan's owner (`insertPlanAsk`): it keeps its place until they answer or the ask expires, else a
@@ -360,7 +371,8 @@ export async function releaseStalledRoutineRuns(deps: FiringDeps, now = new Date
     )
     .limit(100);
   for (const { rr, ar } of rows) {
-    await endWithRun(deps, rr, ar, { status: "canceled", code: "stalled" }).catch(() => {});
+    // A failure like any other: a person hears it, and the fifth in a row pauses the routine.
+    await endWithRun(deps, rr, ar, { status: "failed", code: "stalled" }).catch(() => {});
   }
   return rows.length;
 }

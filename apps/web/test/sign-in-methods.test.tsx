@@ -83,7 +83,17 @@ test("“This wasn't me” from the GitHub email: only its button unlinks, signe
   await click(screen().getByRole("button", { name: /Desvincular/ }));
   await settle();
   expect(state.calls.filter((c) => c.method === "githubApp.undoLink").map((c) => c.args)).toEqual([["tok-gh"]]);
-  expect(screen().getByRole("heading", { name: "@ana-gh desvinculada" })).toBeTruthy();
+  expect(screen().getByRole("heading", { name: "@ana-gh desvinculada." })).toBeTruthy();
   expect(document.body.textContent).toContain("Todas as sessões foram encerradas");
   expect(screen().getByRole("link", { name: "Entrar" })).toBeTruthy();
+});
+
+test("the same from the Google email: its own words, in the person's own way on", async () => {
+  const state = seedState({ me: null });
+  await renderApp("/email-undo?kind=google&token=tok-g", { api: createFakeApi(state) });
+  expect(screen().getByRole("heading", { name: "Desvincular a conta do Google?" })).toBeTruthy();
+  await click(screen().getByRole("button", { name: /Desvincular/ }));
+  await settle();
+  expect(state.calls.filter((c) => c.method === "githubApp.undoLink").map((c) => c.args)).toEqual([["tok-g"]]);
+  expect(document.body.textContent).toContain("no Google Meet. Todas as sessões foram encerradas");
 });

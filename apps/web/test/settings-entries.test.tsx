@@ -45,7 +45,7 @@ describe("the list", () => {
     expect(advanced.getAttribute("aria-expanded")).toBe("false");
     await act(async () => fireEvent.click(advanced));
     expect(rows().slice(9)).toEqual([
-      "Aprovações",
+      "Quem aprova por mim",
       "Dispositivos",
       "Armazenamento",
       "Importar e exportar",
@@ -69,7 +69,7 @@ describe("the list", () => {
       "Avançado",
     ]);
     await act(async () => fireEvent.click(within(nav()).getByRole("button", { name: "Avançado" })));
-    expect(rows().slice(10)).toEqual(["Aprovações", "Armazenamento", "Importar e exportar", "Auditoria"]);
+    expect(rows().slice(10)).toEqual(["Quem aprova por mim", "Armazenamento", "Importar e exportar", "Auditoria"]);
   });
 
   test("a member keeps the entries they open, each with only their tabs", async () => {
@@ -105,7 +105,7 @@ describe("every old address opens its new home", () => {
   const homes: [section: string, entry: string, tab: string | undefined][] = [
     ["account", "Sua conta", "Perfil"],
     ["notifications", "Sua conta", "Notificações"],
-    ["approvals", "Aprovações", undefined],
+    ["approvals", "Quem aprova por mim", undefined],
     ["apps", "Sua conta", "Apps de IA"],
     ["appearance", "Aparência", undefined],
     ["general", "Workspace", "Geral"],

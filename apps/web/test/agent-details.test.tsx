@@ -74,7 +74,7 @@ describe("an agent seen from outside its audience", () => {
     await settle(6);
     const row = screen()
       .getAllByRole("row")
-      .find((r) => r.querySelector(".team-who__text b")?.textContent === "Ada") as HTMLElement;
+      .find((r) => r.querySelector(".ac-mediarow__head b")?.textContent === "Ada") as HTMLElement;
     expect(row.querySelector(".team-private")?.textContent).toBe("Privado");
     expect(within(row).queryByRole("button", { name: /^Mais/ })).toBeNull();
     cleanup();
@@ -111,7 +111,7 @@ describe("an agent seen from outside its audience", () => {
     if (ada) ada.audience = { mode: "people", userIds: ["u-someone"] };
     await renderApp(`/org/${ORG_ID}/team`, { api: createFakeApi(state) });
     await settle(4);
-    await act(async () => fireEvent.click(screen().getByRole("radio", { name: "Mapa" })));
+    await act(async () => fireEvent.mouseDown(screen().getByRole("tab", { name: "Mapa" }), { button: 0 }));
     await settle(2);
     const link = screen().getAllByRole("link", { name: /^Ada/ })[0];
     const card = link?.closest(".team-map__card");

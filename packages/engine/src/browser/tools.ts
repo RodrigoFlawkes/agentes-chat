@@ -67,6 +67,7 @@ import {
   FRESH_LOOK_MS,
   findInPage,
   formatPlanReport,
+  HOLD_SECONDS,
   KNOWN_LOOK_MS,
   MAX_CODE_BOXES,
   MAX_PRESSES,
@@ -905,6 +906,16 @@ const PRESS_PROPS = {
   },
 } as const;
 
+/** A button that must be held down. */
+const HOLD_PROP = {
+  hold_seconds: {
+    type: "integer",
+    minimum: HOLD_SECONDS.min,
+    maximum: HOLD_SECONDS.max,
+    description: "`click`: keep the button down this long, for one that says to press and hold.",
+  },
+} as const;
+
 /** One step of `browser_do`. */
 const STEP_SCHEMA: JsonSchema = {
   type: "object",
@@ -920,6 +931,7 @@ const STEP_SCHEMA: JsonSchema = {
     value: { type: "string", description: "`select`: the option's value or visible text.", maxLength: 1000 },
     key: { type: "string", description: "`press`: `Enter`, `Tab`, `Escape`, `Control+a`…", maxLength: 64 },
     ...PRESS_PROPS,
+    ...HOLD_PROP,
     secret: {
       type: "string",
       description: "`type_secret`: the secret's name, asked with request_secret for this site.",
@@ -2249,8 +2261,8 @@ export function createBrowserToolSource(
     step(
       "browser_click",
       `${BROWSER_TOOL_INFO.browser_click.description} A banner or dialog in the way (cookies, a pop-up) is closed first when it clearly can be (a cookie banner is accepted). ${changes}`,
-      targetSchema(),
-      (input) => ({ do: "click", target: str(input.target) }),
+      targetSchema(HOLD_PROP),
+      (input) => screenStepOf({ ...input, do: "click" }, ["click"]) as ScreenStep,
     ),
     step(
       "browser_fill",
@@ -2663,6 +2675,15 @@ export function createBrowserToolSource(
     description: `${BROWSER_TOOL_INFO.browser_profile.description} Your next browser calls in this run go to the one you pick: a profile is a shared browser of the workspace, already signed in to its sites, used by one agent at a time (someone else's turn makes you wait, then tells you who has it). Give "own" to go back to your own browser. Yours: ${profiles
       .map((p) => `"${p.name}"`)
       .join(", ")}.`,
+    unnamed: {
+      description: BROWSER_TOOL_INFO.browser_profile.description,
+      inputSchema: {
+        type: "object",
+        properties: { name: { type: "string", description: 'A profile\'s name, or "own".' } },
+        required: ["name"],
+        additionalProperties: false,
+      },
+    },
     scope: BROWSER_SCOPE,
     inputSchema: {
       type: "object",

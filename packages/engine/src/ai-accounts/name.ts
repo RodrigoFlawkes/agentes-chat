@@ -36,10 +36,15 @@ export function isDefaultAccountLabel(kind: AccountKind, label: string, provider
   return rest.length === 0 || (rest.length === 1 && OLD_LABEL_WORDS.test(rest[0] ?? "") && label[base.length] === " ");
 }
 
+/** Whether its name is its owner's: typed by a person (`named`), or one no automatic name reads like. */
+export const isNamedAccount = (a: { kind: string; label: string; provider: string | null; named: boolean }): boolean =>
+  a.named || !isDefaultAccountLabel(isAccountKind(a.kind) ? a.kind : "claude_code", a.label, a.provider);
+
 /** What `accountDisplayName` reads of an account's row: spread into a select. */
 export const accountNameColumns = {
   kind: machineAccounts.kind,
   label: machineAccounts.label,
+  named: machineAccounts.named,
   provider: machineAccounts.provider,
   plan: machineAccounts.plan,
   email: machineAccounts.email,
@@ -49,6 +54,7 @@ export const accountNameColumns = {
 export interface AccountNameRow {
   kind: string;
   label: string;
+  named: boolean;
   provider: string | null;
   plan: string | null;
   email: string | null;
@@ -63,8 +69,8 @@ export interface AccountNameRow {
  */
 export function accountDisplayName(a: AccountNameRow, viewerId: string | null = null): string {
   const kind = isAccountKind(a.kind) ? a.kind : "claude_code";
-  const name = isDefaultAccountLabel(kind, a.label, a.provider)
-    ? (viewerId !== null && a.ownerId === viewerId && a.email) || labelBase(kind, a.provider)
-    : a.label;
+  const name = isNamedAccount(a)
+    ? a.label
+    : (viewerId !== null && a.ownerId === viewerId && a.email) || labelBase(kind, a.provider);
   return withPlan(name, a.plan);
 }

@@ -8,7 +8,8 @@ import { type CallView, createRecorderClient, type RecorderSession } from "@agen
 import type { CallMember } from "@agenteschat/client/lib/call-store";
 // @ts-expect-error @babel/core ships no types
 import { transformSync } from "@babel/core";
-import { act, cleanup, render } from "@testing-library/react";
+import { environmentManager } from "@tanstack/react-query";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { reactCompilerPreset } from "@vitejs/plugin-react";
 import type { ReactNode } from "react";
 import { I18nextProvider } from "react-i18next";
@@ -22,6 +23,7 @@ class FakeRfb {
   static connect = () => {};
   readonly canvas = document.createElement("canvas");
   constructor(el: HTMLElement) {
+    this.canvas.toDataURL = () => "data:image/jpeg;base64,AAAA";
     el.appendChild(this.canvas);
   }
   addEventListener(type: string, listener: (e: object) => void) {
@@ -33,8 +35,10 @@ class FakeRfb {
 }
 mock.module("@novnc/novnc", () => ({ default: FakeRfb }));
 
+const server = environmentManager.isServer();
 afterEach(() => {
   cleanup();
+  environmentManager.setIsServer(() => server);
   delete window.__agentesRecorder;
 });
 
@@ -289,6 +293,71 @@ describe("the recording view", () => {
     expect(attached.sort()).toEqual(["u:u-ana camera", "u:u-bo screen"]);
   });
 
+  test("a guest brought into a direct call while it is filmed has their name from the first ring", async () => {
+    const connect: ConnectCallMedia = async (_join, options) => {
+      queueMicrotask(() => options.on.members(members.slice(0, 2)));
+      return {
+        setMic: async () => {},
+        setCamera: async () => {},
+        setScreen: async () => {},
+        setBackground: async () => {},
+        previewCamera: async () => () => {},
+        setCameraDevice: async () => {},
+        attachVideo: () => () => {},
+        level: () => ({ current: 0 }),
+        setVolume: () => {},
+        setHand: async () => {},
+        setAgentCamera: async () => {},
+        disconnect: () => {},
+      };
+    };
+    window.__agentesRecorder = { token: "secret" };
+    let happens = (_event: { type: string }) => {};
+    const client = {
+      ...createRecorderClient("secret", async () => new Response("{}")),
+      events: async (listener: typeof happens) => {
+        happens = listener;
+      },
+    };
+    const direct: CallView = { ...call, id: "call-dm", kind: "dm", participants: call.participants.slice(0, 2) };
+    const ringing: CallView = {
+      ...direct,
+      participants: [
+        ...direct.participants,
+        { kind: "person", id: "u-caio", state: "ringing", voice: null, guest: true },
+        // Gone and no longer of the workspace: no answer names them, and none is asked for.
+        { kind: "person", id: "u-gone", state: "left", voice: null },
+      ],
+    };
+    const queryClient = recorderQueryClient();
+    const api = recorderApi(client);
+    let asked = 0;
+    // The server's answer, seeded and drawn as the page's boot does.
+    const again = () => {
+      asked += 1;
+      const guest = { id: "u-caio", name: "Caio Example", image: null };
+      queueMicrotask(() => page.rerender(film({ ...session, call: ringing, people: [...people, guest] })));
+    };
+    const film = (s: RecorderSession) => {
+      seedRecorderSession(queryClient, api, s);
+      return (
+        <I18nextProvider i18n={createI18n("en")}>
+          <CallMediaContext.Provider value={connect}>
+            <RecordingViewRoot session={s} client={client} api={api} queryClient={queryClient} onSession={again} />
+          </CallMediaContext.Provider>
+        </I18nextProvider>
+      );
+    };
+    const page = render(film({ ...session, call: direct }), { wrapper: Page });
+    await settle(8);
+    await act(async () => happens({ type: "call.updated", call: ringing } as never));
+    await settle(8);
+    const tile = document.querySelector('[data-call-identity="u:u-caio"]');
+    expect(tile?.textContent).toContain("Caio Example");
+    await act(async () => happens({ type: "call.updated", call: ringing } as never));
+    expect(asked).toBe(1);
+  });
+
   test("a tile that fails to draw never blanks the film", async () => {
     let disconnected = 0;
     const connect: ConnectCallMedia = async (_join, options) => {
@@ -357,8 +426,10 @@ describe("the recording view", () => {
           : m,
     );
     let says: Parameters<ConnectCallMedia>[1]["on"]["caption"] = () => {};
+    let room: Parameters<ConnectCallMedia>[1]["on"]["members"] = () => {};
     const connect: ConnectCallMedia = async (_join, options) => {
       queueMicrotask(() => options.on.members(sharing));
+      room = options.on.members;
       says = options.on.caption;
       return {
         setMic: async () => {},
@@ -376,10 +447,12 @@ describe("the recording view", () => {
       };
     };
     window.__agentesRecorder = { token: "secret" };
+    // The query library loaded before this file's DOM and took it for a server, where nothing is asked again by itself.
+    environmentManager.setIsServer(() => false);
     const asked: string[] = [];
     const running = {
       available: true,
-      reason: null,
+      reason: null as string | null,
       detail: null,
       running: true,
       startedAt: null,
@@ -396,6 +469,7 @@ describe("the recording view", () => {
       return new Response(new ReadableStream({ start: () => {} }), { status: 200 });
     });
     const sockets: string[] = [];
+    let socket = new EventTarget();
     let happens = (_event: { type: string }) => {};
     const filming = {
       ...client,
@@ -404,7 +478,8 @@ describe("the recording view", () => {
       },
       socket: (url: string) => {
         sockets.push(url);
-        return new EventTarget() as unknown as ReturnType<typeof client.socket>;
+        socket = new EventTarget();
+        return socket as unknown as ReturnType<typeof client.socket>;
       },
     };
     const queryClient = recorderQueryClient();
@@ -480,5 +555,26 @@ describe("the recording view", () => {
     expect(view?.querySelector(".lf-cur__tag")?.textContent).toBe(person?.name);
     expect(view?.querySelector(".brw-cur-ring")).not.toBeNull();
     expect(view?.querySelector(".call-tile-slot[data-main] button")).toBeNull();
-  });
+
+    // The agent turns to work that isn't the call's: its face, until seconds after that ends.
+    const main = () => view?.querySelector(".call-tile-slot[data-main]");
+    Object.assign(running, { available: false, reason: "busy_elsewhere" });
+    await act(async () => {
+      socket.dispatchEvent(Object.assign(new Event("close"), { code: 4403, reason: "not_shown" }));
+    });
+    await settle(8);
+    expect(main()).toBeNull();
+    expect(sockets).toHaveLength(1);
+    Object.assign(running, { available: true, reason: null });
+    await waitFor(() => expect(sockets).toHaveLength(2), { timeout: 8_000 });
+    await act(async () => FakeRfb.connect());
+    expect(main()).not.toBeNull();
+
+    // Shared again later, it opens on nothing it showed before: that picture may be of what the film may not show now.
+    await act(async () => room(sharing.map((m) => ({ ...m, screenOn: false }))));
+    await act(async () => room(sharing));
+    await settle(8);
+    expect(view?.querySelector(".call-agent-screen .dsk")?.getAttribute("data-state")).toBe("connecting");
+    expect(view?.querySelector(".dsk-still")).toBeNull();
+  }, 20_000);
 });

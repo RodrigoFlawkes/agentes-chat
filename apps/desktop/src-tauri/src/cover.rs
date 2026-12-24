@@ -93,6 +93,8 @@ pub fn attach(app: &AppHandle, window: &tauri::Window, splash: bool) -> tauri::R
             }
         }
     }
+    // The server here may have stopped at another app's data before there was a window to ask in.
+    ask_without_cover(app);
     Ok(())
 }
 
@@ -206,10 +208,35 @@ pub fn server_here_ready(app: &AppHandle) {
 /// The server here can't start while a page of it is on screen: the cover comes back over it (Try again, Copy
 /// details), and loads the page again once it answers.
 pub fn over_server_here(app: &AppHandle) {
-    let Some(site) = main_window::site(app) else { return };
-    if crate::local_server::is_here(app, &site.origin().ascii_serialization()) {
+    if opens_server_here(app) {
         show(app);
+        ask_without_cover(app);
     }
+}
+
+fn opens_server_here(app: &AppHandle) -> bool {
+    main_window::site(app)
+        .is_some_and(|site| crate::local_server::is_here(app, &site.origin().ascii_serialization()))
+}
+
+/// Where no cover is drawn over the site (Linux), what the cover asks about another app's data is asked on the server's
+/// page in the app's settings, instead of leaving the window on a page that was refused. Never over a screen of the
+/// app's already there.
+fn ask_without_cover(app: &AppHandle) {
+    if OVER_THE_SITE
+        || crate::local_server::phase(app) != crate::local_server::Phase::Foreign
+        || app.get_window(main_window::LABEL).is_none()
+        || crate::app_layer::route(app).is_some()
+        || !opens_server_here(app)
+    {
+        return;
+    }
+    let app = app.clone();
+    // The window may still be in the making, on this very thread.
+    std::thread::spawn(move || {
+        use crate::app_layer::{show, Route, Section};
+        let _ = show(&app, Route::settings(Some(Section::Server), None));
+    });
 }
 
 /// The site, once it painted its first screen (apps/web `pageReady`), or a page in its place (the proxy's "back in a

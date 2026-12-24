@@ -45,7 +45,7 @@ import {
 } from "../../runner/mcp";
 import { agentWorkspace } from "../../runner/paths";
 import { AGENT_TOOLS_LINE, TaskManager } from "../../runner/tasks";
-import { removeDirs, tempDir, waitFor } from "./helpers";
+import { LONG_INSTRUCTIONS, longestArgument, removeDirs, tempDir, waitFor } from "./helpers";
 
 const dirs: string[] = [];
 const closers: (() => unknown)[] = [];
@@ -1411,3 +1411,15 @@ test.if(process.platform !== "win32")(
     expect(existsSync(relays)).toBe(false);
   },
 );
+
+test("200 KB of rules: a task's command line keeps only the 4,000 characters it always did", () => {
+  for (const executor of ["claude", "codex"] as const) {
+    const args = missionExecutorArgs(
+      executor,
+      { configFile: "/m.json", command: ["node", "/r.mjs"], taskId: TASK, socketPath: "/s", rules: LONG_INSTRUCTIONS },
+      "linux",
+    );
+    expect(args.join(" ")).toContain("Rule 0: every order");
+    expect(longestArgument(args)).toBeLessThan(5_000);
+  }
+});

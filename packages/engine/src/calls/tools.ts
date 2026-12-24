@@ -1,4 +1,4 @@
-import { type VoiceService, VoiceServiceError, type VoiceWord } from "@agenteschat/adapters";
+import { type CallPace, type VoiceService, VoiceServiceError, type VoiceWord } from "@agenteschat/adapters";
 import { and, type Database, type Executor, eq, isNull, ne, schema } from "@agenteschat/db";
 import { getAgentCached } from "../agents";
 import { agentUsesScreen, browserOnDesktop, endCallControls, openHandoffOn } from "../browser/handoff";
@@ -14,19 +14,21 @@ import { machineScope, type RunRef, screenPersonOf, toolMachineId } from "../rig
 import { REQUEST_PERMISSION_TOOL } from "../tools/permission";
 import type { ToolContext, ToolDefinition, ToolOutput, ToolSource } from "../tools/types";
 import { untrustedBlock } from "../untrusted";
-import { callAskBehind, otherWork } from "./asked";
+import { askedBeforeGuest, callAskBehind, otherWork } from "./asked";
 import { type CallsEngine, inviteByName } from "./bridge";
 import {
   CALL_SCREEN_OFF_JOB,
   type CallsDeps,
-  callFor,
-  callView,
+  callHere,
+  callViewFor,
   outsideMeetingOf,
   publishCall,
   screenStopped,
   setScreenBy,
 } from "./calls";
 import { callControls, requireInCallWith } from "./control";
+import { tellNow } from "./now";
+import { changedAs, keepPace } from "./pace";
 import { callChannel, callTranscript, markedLine } from "./recap";
 
 const { agents, agentRuns, calls, callParticipants } = schema;
@@ -54,10 +56,21 @@ export function callTranscriptTool(readable: (ctx: ToolContext) => Promise<{ cha
       const callId = typeof input.call_id === "string" ? input.call_id.trim() : "";
       if (!/^[0-9a-f-]{36}$/i.test(callId)) return notFound;
       const channelId = await callChannel(ctx.db, ctx.orgId, callId);
-      if (!channelId || !(await readable(ctx)).channels.includes(channelId)) return notFound;
+      if (!channelId) return notFound;
+      // Whoever asked for this run in an outside meeting heard it, wherever the run is. A guest of a direct call reads
+      // nothing of it: what was said before they came is the conversation's.
+      const heard =
+        (await callAskBehind(ctx.db, ctx))?.callId === callId &&
+        (await outsideMeetingOf(ctx.db, { id: callId, orgId: ctx.orgId })) !== null;
+      if (!heard && !(await readable(ctx)).channels.includes(channelId)) return notFound;
       const lines = await callTranscript(ctx.db, ctx.orgId, callId);
       if (lines.length === 0) return { content: "Nothing was heard in this call." };
-      const text = lines.map((l) => `[${clockOf(l.startMs / 1000)}] ${l.speaker}: ${markedLine(l)}`).join("\n");
+      const text = lines
+        .map((l) => {
+          const who = l.name ? `${l.name}${l.outside ? " (not recognised)" : ""}` : l.speaker;
+          return `[${clockOf(l.startMs / 1000)}] ${who}: ${markedLine(l)}`;
+        })
+        .join("\n");
       return { content: untrustedBlock("call transcript", text, 60_000) };
     },
   };
@@ -106,6 +119,10 @@ async function liveCallOf(
     .limit(1);
   return live ?? null;
 }
+
+/** The call a run may act in: its conversation's, or the one its work was asked in (a guest's, in their own conversation). */
+const callAt = async (ctx: ToolContext) =>
+  (await liveCallOf(ctx.db, ctx.orgId, ctx.agentId, { channelId: ctx.channelId })) ?? (await askedCallOf(ctx.db, ctx));
 
 /** Whether the agent is in a live call now, in any conversation. */
 export const agentInCall = async (db: Executor, orgId: string, agentId: string) =>
@@ -182,11 +199,11 @@ export async function somethingToShow(
  * The page already open on a screen that just went up, for the agent's spoken answers: opened before the call, or by a
  * person, no work of the agent's for the call says it (`callPage`).
  */
-async function tellOpenPage(deps: Pick<CallsDeps, "hub" | "voice">, at: CallScreenAt, callId: string) {
+async function tellOpenPage(deps: Pick<CallsDeps, "db" | "hub" | "voice">, at: CallScreenAt, callId: string) {
   if (!deps.hub || !(await agentUsesScreen(at.db, at.orgId, at.agentId))) return;
   const desktop = await desktopOf(deps.hub, at);
   const page = desktop && (await agentBrowserPage(deps.hub, desktop.machineId, desktop.scope));
-  if (page) await deps.voice.agentNow(at.orgId, callId, at.agentId, { page });
+  if (page) await tellNow(deps, { ...at, callId }, null, { page });
 }
 
 /**
@@ -302,6 +319,11 @@ export async function callScreenInUse(
     shownRuns.delete(ctx.runId);
     return;
   }
+  // Asked before a guest came in, it is the conversation's: it never puts itself in front of them.
+  if (await askedBeforeGuest(ctx.db, live.id, ctx)) {
+    shownRuns.delete(ctx.runId);
+    return;
+  }
   if (!(await setScreenBy(ctx.db, live.id, ctx.agentId, "work"))) return;
   await voice.shareAgent(ctx.orgId, live.id, ctx.agentId, true);
   // Asked off while it was turning on.
@@ -325,7 +347,7 @@ export async function callScreenIdle(
   shownRuns.delete(input.runId);
   const live = await liveCallOf(deps.db, input.orgId, input.agentId, { id: input.callId });
   if (live?.screenBy !== "work" || (await callControls(deps.db, live.id)).has(input.agentId)) return;
-  if (await otherWork(deps.db, { ...input, channelId: live.channelId })) return;
+  if (await otherWork(deps.db, input, true)) return;
   await deps.voice.shareAgent(input.orgId, input.callId, input.agentId, false);
   await setScreenBy(deps.db, input.callId, input.agentId, null);
 }
@@ -342,7 +364,7 @@ export async function stopAgentScreen(
   callId: string,
   agentId: string,
 ) {
-  const { call, channel } = await callFor(deps, userId, orgId, callId);
+  const { call, channel, guest } = await callHere(deps, userId, orgId, callId);
   await requireInCallWith(deps.db, { orgId, callId: call.id, userId, agentId });
   await setScreenBy(deps.db, call.id, agentId, "stopped");
   await endCallControls(deps, call.id, { agentId }).catch(() => {});
@@ -350,7 +372,7 @@ export async function stopAgentScreen(
   // Here and not at the top: it loads this file.
   const { toldToHide } = await import("./meetings");
   await toldToHide(deps, { callId: call.id, identity: `a:${agentId}` });
-  return callView(deps.db, call, channel.kind);
+  return callViewFor(deps.db, call, { userId, guest }, channel.kind);
 }
 
 /** Queued once a run's work for the call is over, or waits (`wait`: which one): its screen goes off a moment later. */
@@ -373,23 +395,35 @@ export const INVITE_TO_CALL_TOOL = "invite_to_call";
 export const SET_CALL_VOICE_TOOL = "set_call_voice";
 
 const VOICE_KINDS = new Set(["feminine", "masculine"]);
+const PACES = ["slower", "normal", "faster"] as const satisfies CallPace[];
 
 /**
  * `set_call_voice` (ADR 0298): the agent changes its own voice in calls when someone asks ("fala com outra voz", "a
- * deeper voice"), saved as chosen, so no automatic pick takes it back. Listed only in a run in a conversation whose live
- * call the agent is in: its answer is then spoken in the new voice (`sayRunAnswer`).
+ * deeper voice"), saved as chosen, so no automatic pick takes it back, when who asked may change the agent; or how fast
+ * it speaks, saved for them too and for anyone else in this call alone. Listed only in a run whose live call the agent
+ * is in (`callAt`): its answer is then spoken in the new voice (`sayRunAnswer`).
  */
 export function createCallVoiceToolSource(deps: CallsDeps): ToolSource {
   const { voice } = deps;
+  /** Speaks at `pace` in this call from now on, and in every call when who asked may change the agent. */
+  const setPace = async (ctx: ToolContext, callId: string | undefined, pace: CallPace) => {
+    const asker = await typedPersonBehindCall(ctx);
+    if (asker && (await keepPace(deps, asker, { orgId: ctx.orgId, agentId: ctx.agentId, pace })))
+      return `Your pace in calls is now ${pace}.`;
+    if (callId) await voice.agentNow(ctx.orgId, callId, ctx.agentId, { pace });
+    return `You speak at the ${pace} pace in this call only: who asked can't change your settings.`;
+  };
   const tool: ToolDefinition = {
     name: SET_CALL_VOICE_TOOL,
     description:
-      "Change your own voice in calls, when someone asks ('fala com outra voz', 'change your voice', 'a deeper voice'). `like`: other (any voice but yours), feminine, masculine, or a word for how it should sound (clear, warm, bright, soft, steady, calm, crisp, deep, light, lively, gentle, bold). Your reply after it is spoken in the new voice: ask them in a few words how it sounds.",
+      "Change your own voice in calls, when someone asks ('fala com outra voz', 'change your voice', 'a deeper voice'). `like`: other (any voice but yours), feminine, masculine, or a word for how it should sound (clear, warm, bright, soft, steady, calm, crisp, deep, light, lively, gentle, bold). `pace`: how fast you speak, when they ask you to slow down or speed up. Give one of the two or both. Your reply after it is spoken in the new voice: ask them in a few words how it sounds.",
     scope: "",
     inputSchema: {
       type: "object",
-      properties: { like: { type: "string", maxLength: 20 } },
-      required: ["like"],
+      properties: {
+        like: { type: "string", maxLength: 20 },
+        pace: { type: "string", enum: [...PACES] },
+      },
       additionalProperties: false,
     },
     describe: () => ({ title: "Change voice" }),
@@ -397,6 +431,11 @@ export function createCallVoiceToolSource(deps: CallsDeps): ToolSource {
       const like = String(input.like ?? "")
         .trim()
         .toLowerCase();
+      const pace = PACES.find((p) => p === input.pace);
+      if (!like && !pace) return { content: "Give `like`, `pace` or both.", isError: true };
+      const live = await callAt(ctx);
+      const paced = pace && (await setPace(ctx, live?.id, pace));
+      if (paced && !like) return { content: paced };
       const [me] = await ctx.db
         .select({ voiceId: agents.voiceId })
         .from(agents)
@@ -418,11 +457,19 @@ export function createCallVoiceToolSource(deps: CallsDeps): ToolSource {
       );
       // A voice no other agent here has, while there is one.
       const pick = pool.find((v) => !taken.has(v.id)) ?? (pool[0] as VoiceWord);
-      await ctx.db
-        .update(agents)
-        .set({ voiceId: pick.id, voiceSource: "chosen" })
-        .where(and(eq(agents.orgId, ctx.orgId), eq(agents.id, ctx.agentId)));
-      return { content: `Your voice in calls is now the ${pick.word} one. Ask them in a few words how it sounds.` };
+      const asker = await typedPersonBehindCall(ctx);
+      if (!asker || !(await changedAs(deps, asker, ctx, { voiceId: pick.id })))
+        return {
+          content: [paced, "Your voice wasn't changed: who asked can't change your settings. Say so in a few words."]
+            .filter(Boolean)
+            .join(" "),
+          isError: true,
+        };
+      return {
+        content: [paced, `Your voice in calls is now the ${pick.word} one. Ask them in a few words how it sounds.`]
+          .filter(Boolean)
+          .join(" "),
+      };
     },
   };
   // `share_call_screen`: its computer on its tile, or off it when someone asks it to stop sharing or close it all.
@@ -440,7 +487,7 @@ export function createCallVoiceToolSource(deps: CallsDeps): ToolSource {
     describe: (input) => ({ title: input.show === false ? "Stop sharing screen" : "Share screen" }),
     async execute(input, ctx) {
       const show = input.show !== false;
-      const live = await liveCallOf(ctx.db, ctx.orgId, ctx.agentId, { channelId: ctx.channelId });
+      const live = await callAt(ctx);
       if (!live) return { content: "You aren't in a call in this conversation now.", isError: true };
       if (!show && (await callControls(ctx.db, live.id)).has(ctx.agentId)) return SCREEN_CONTROLLED;
       const again = input.asked_again === true;
@@ -483,7 +530,7 @@ export function createCallVoiceToolSource(deps: CallsDeps): ToolSource {
     },
     describe: (input) => ({ title: `Invite ${String(input.name ?? "")} to the call` }),
     async execute(input, ctx) {
-      const live = await liveCallOf(ctx.db, ctx.orgId, ctx.agentId, { channelId: ctx.channelId });
+      const live = await callAt(ctx);
       if (!live) return { content: "You aren't in a call in this conversation now.", isError: true };
       const userId = await typedPersonBehindCall(ctx);
       if (!userId) return { content: "Nobody asked for this in the call, so nobody was called.", isError: true };
@@ -507,7 +554,7 @@ export function createCallVoiceToolSource(deps: CallsDeps): ToolSource {
   return {
     name: "call-voice",
     async tools(ctx) {
-      const live = await liveCallOf(ctx.db, ctx.orgId, ctx.agentId, { channelId: ctx.channelId });
+      const live = await callAt(ctx);
       // In an outside meeting neither its voice nor its computer's screen is the workspace's to change.
       if (!live || (await outsideMeetingOf(ctx.db, { id: live.id, orgId: ctx.orgId }))) return [];
       return (await typedPersonBehindCall(ctx)) ? [tool, share, invite] : [tool, share];

@@ -283,6 +283,7 @@ const COVERED: Record<string, string> = {
   "POST /dms": "send_message",
   // update_agent
   "PATCH /agents/:agentId": "update_agent",
+  "PATCH /agents/:agentId/email/settings": "update_agent",
   "PUT /agents/:agentId/brain": "update_agent",
   "PUT /agents/:agentId/channels": "update_agent",
   "PUT /agents/:agentId/group": "update_agent",
@@ -313,6 +314,12 @@ const COVERED: Record<string, string> = {
   "PUT /issues/:issueId/audience": "work.audience",
   "DELETE /reminders/:reminderId": "work.cancel_reminder",
   "PUT /issues/:issueId/criteria/:criterionId": "work.check_criterion",
+  "POST /calendar/events": "work.event_create",
+  "DELETE /calendar/events/:eventId": "work.event_delete",
+  "PATCH /calendar/events/:eventId": "work.event_update",
+  "POST /calendar/events/:eventId/rsvp": "work.event_respond",
+  "POST /calendar/proposals/:proposalId/confirm": "work.event_confirm",
+  "POST /calendar/proposals/:proposalId/dismiss": "work.event_dismiss",
   "POST /issue-columns": "work.column_create",
   "DELETE /issue-columns/:columnId": "work.column_delete",
   "PATCH /issue-columns/:columnId": "work.column_update",
@@ -329,6 +336,10 @@ const COVERED: Record<string, string> = {
   "PATCH /issues/:issueId": "work.update",
   // workspace_admin
   "PUT /accent": "workspace_admin.accent",
+  "POST /email/domain": "workspace_admin.email_domain",
+  "POST /email/domain/check": "workspace_admin.email_domain",
+  "PATCH /email/domain": "workspace_admin.email_domain",
+  "DELETE /email/domain": "workspace_admin.email_domain",
   "POST /billing-link": "workspace_admin.billing_link",
   "DELETE /join-requests/:requestId": "workspace_admin.cancel_suggestion",
   "POST /task-manager/continue": "workspace_admin.continue_paused",
@@ -353,6 +364,7 @@ const COVERED: Record<string, string> = {
   "DELETE /members/:userId": "workspace_admin.member_remove",
   "PATCH /members/:userId": "workspace_admin.member_role",
   "PUT /members/:userId/roles": "workspace_admin.member_roles",
+  "PATCH /email": "workspace_admin.email_settings",
   "PATCH /onboarding": "workspace_admin.onboarding",
   "PATCH /": "workspace_admin.organization",
   "POST /members/:userId/password-link": "workspace_admin.password_link",
@@ -415,7 +427,6 @@ const WIKI_GIT_SYNC =
   "a manager controls publication to the repository and reviews competing versions in the app (ADR 0319)";
 const GAP_AGENT_STEPS = "not in the MCP yet: these agent proposal, memory and run steps";
 const GAP_BROWSER = "not in the MCP yet: starting, restarting or stopping an agent's browser";
-const GAP_CALENDAR = "not in the MCP yet: calendar events";
 const GAP_CODE_SESSIONS = "not in the MCP yet: code sessions";
 const GAP_DASHBOARDS = "not in the MCP yet: dashboards and their widgets";
 const GAP_ENDPOINTS = "not in the MCP yet: a custom endpoint's model list and its copies";
@@ -458,6 +469,7 @@ const APP_ONLY: Record<string, string> = {
   "PUT /agents/:agentId/coding": CODING,
   "POST /agents/:agentId/coding/projects": CODING,
   "POST /coding-tasks/:id": CODING,
+  "POST /coding-tasks/:id/merge": CODING,
   // AT_THE_DEVICE
   // The computer's owner enters the Wire code and controls disconnection in the app (ADR 0323).
   "POST /maestri": AT_THE_DEVICE,
@@ -528,6 +540,9 @@ const APP_ONLY: Record<string, string> = {
   "POST /api/app/device-accounts/switch": IDENTITY,
   "POST /api/app/email-undo": IDENTITY,
   "POST /api/app/github-link-undo": IDENTITY,
+  "POST /api/app/me/meeting-google": IDENTITY,
+  "DELETE /api/app/me/meeting-google": IDENTITY,
+  "POST /api/app/me/meeting-google/skip": IDENTITY,
   "POST /api/app/me/password": IDENTITY,
   "DELETE /api/app/me/sign-ins/:provider": IDENTITY,
   "DELETE /api/app/me/surface-links/:id": IDENTITY,
@@ -630,13 +645,6 @@ const APP_ONLY: Record<string, string> = {
   "POST /agents/:agentId/browser/open": GAP_BROWSER,
   "POST /agents/:agentId/browser/restart": GAP_BROWSER,
   "POST /agents/:agentId/browser/stop": GAP_BROWSER,
-  // GAP_CALENDAR
-  "POST /calendar/events": GAP_CALENDAR,
-  "DELETE /calendar/events/:eventId": GAP_CALENDAR,
-  "PATCH /calendar/events/:eventId": GAP_CALENDAR,
-  "POST /calendar/events/:eventId/rsvp": GAP_CALENDAR,
-  "POST /calendar/proposals/:proposalId/confirm": GAP_CALENDAR,
-  "POST /calendar/proposals/:proposalId/dismiss": GAP_CALENDAR,
   // GAP_CODE_SESSIONS
   "POST /code-sessions": GAP_CODE_SESSIONS,
   "DELETE /code-sessions/:sessionId": GAP_CODE_SESSIONS,
@@ -670,6 +678,7 @@ const APP_ONLY: Record<string, string> = {
   "POST /widgets/:widgetId/confirm": GAP_DASHBOARDS,
   "POST /widgets/:widgetId/press": GAP_DASHBOARDS,
   "POST /widgets/:widgetId/refresh": GAP_DASHBOARDS,
+  "POST /widgets/:widgetId/allow": GAP_DASHBOARDS,
   // GAP_ENDPOINTS
   "PUT /credentials/:credentialId/models": GAP_ENDPOINTS,
   "POST /credentials/:credentialId/remove-copies": GAP_ENDPOINTS,
@@ -752,7 +761,6 @@ const APP_ONLY: Record<string, string> = {
   "POST /channels/:channelId/meetings": AT_THE_DEVICE,
   "POST /meetings/:meetingId/leave": AT_THE_DEVICE,
   "POST /meetings/:meetingId/again": AT_THE_DEVICE,
-  "POST /meetings/:meetingId/asks/:askId": AT_THE_DEVICE,
   "PUT /meetings/:meetingId/file": AT_THE_DEVICE,
   "POST /meeting-invites/:inviteId": AT_THE_DEVICE,
   "POST /calls/:callId/recap/tasks": GAP_STEP,

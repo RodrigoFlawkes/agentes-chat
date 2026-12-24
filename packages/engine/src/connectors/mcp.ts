@@ -14,7 +14,15 @@ import {
   hearForModel,
 } from "../artifacts";
 import { recordAudit } from "../audit";
-import { appConversationOfRun, fedByInbound, fedByWebhook, fromApp, runAuthorityById, UUID } from "../authority";
+import {
+  appConversationOfRun,
+  fedByInbound,
+  fedByWebhook,
+  fromApp,
+  mailFed,
+  runAuthorityById,
+  UUID,
+} from "../authority";
 import { MODEL_IMAGE_BYTES, sniffModelImage } from "../avatars";
 import { CONFIDENTIAL_META_KEY } from "../confidential";
 import { connectorKeyOf } from "../connector-usage";
@@ -71,6 +79,8 @@ export interface McpTool {
   readOnlyHint?: boolean | null;
   /** The server's `destructiveHint` annotation, when it sends one. */
   destructiveHint?: boolean | null;
+  /** The tool's own `_meta`, when it sends one: what it says of itself to a client that knows the key. */
+  meta?: Record<string, unknown> | undefined;
 }
 
 export interface McpCallResult {
@@ -128,6 +138,9 @@ const NO_OUTPUT_VALIDATION: jsonSchemaValidator = {
 type McpContent = {
   type: string;
   text?: string;
+  /** Of a `resource_link`: a file the server only names, for whoever wants it to fetch. */
+  name?: unknown;
+  uri?: unknown;
   data?: unknown;
   mimeType?: unknown;
   resource?: { text?: unknown; blob?: unknown; uri?: unknown; mimeType?: unknown };
@@ -258,6 +271,7 @@ export async function mcpSessionOver(transport: Transport): Promise<McpSession> 
             inputSchema: t.inputSchema as Record<string, unknown>,
             readOnlyHint: (t.annotations as { readOnlyHint?: boolean } | undefined)?.readOnlyHint ?? null,
             destructiveHint: (t.annotations as { destructiveHint?: boolean } | undefined)?.destructiveHint ?? null,
+            ...(t._meta ? { meta: t._meta as Record<string, unknown> } : {}),
           });
         }
         cursor = res.nextCursor;
@@ -280,7 +294,9 @@ export async function mcpSessionOver(transport: Transport): Promise<McpSession> 
           ? (c.text ?? "")
           : c.type === "resource" && typeof c.resource?.text === "string"
             ? c.resource.text
-            : (pictures.notes.get(i) ?? files.notes.get(i) ?? `[${c.type}]`),
+            : c.type === "resource_link" && typeof c.uri === "string"
+              ? `[file ${(typeof c.name === "string" && c.name) || fileNameOf(c.uri) || "file"}, not downloaded: ${c.uri}]`
+              : (pictures.notes.get(i) ?? files.notes.get(i) ?? `[${c.type}]`),
       );
       if (parts.length === 0 && res.structuredContent !== undefined) parts.push(JSON.stringify(res.structuredContent));
       return {
@@ -523,8 +539,8 @@ export function createConnectorToolSource(
   /** `at` is the last try, `listed` the last listing that worked. */
   const cache = new Map<string, ({ at: number; listed: number } & ServerListing) | { at: number; failed: unknown }>();
   const listing = new Map<string, Promise<ServerListing>>();
-  /** Connections this process listed, whatever their key: a changed one lists again instead of reading its pins. */
-  const listedHere = new Set<string>();
+  /** Connections this process listed, by the key last used: a changed one lists again instead of reading its pins. */
+  const listedHere = new Map<string, string>();
   /** How many times a listing found changed tools and worked out a custom server's levels again. */
   let reclassified = 0;
   const github = { fetch: deps.http ?? fetch, apiUrl: "https://api.github.com", ...deps.githubApp?.http };
@@ -616,7 +632,10 @@ export function createConnectorToolSource(
 
   function refreshTools(connection: ConnectorConnection, key: string): Promise<ServerListing> {
     let pending = listing.get(key);
-    listedHere.add(connection.id);
+    const before = listedHere.get(connection.id);
+    // One listing kept per connection: a change's takes the place of the one before it.
+    if (before !== undefined && before !== key) cache.delete(before);
+    listedHere.set(connection.id, key);
     if (!pending) {
       pending = listNow(connection)
         .then(
@@ -712,7 +731,7 @@ export function createConnectorToolSource(
       ? "app"
       : fedByWebhook(authority)
         ? "webhook"
-        : fedByInbound(authority)
+        : fedByInbound(authority) || mailFed(authority)
           ? "event"
           : null;
     // The routine every routine-rooted run comes from, fed or not (a hook marked as the team's own drops `fed`, and a

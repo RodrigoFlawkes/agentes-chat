@@ -163,9 +163,8 @@ describe("Criar agente: steps", () => {
     await proceed(2);
     expect(title()).toBe("Modelo e orçamento");
     expect(hint("Sobre Orçamento mensal")).toBe("Ao atingir o limite, a Iris para e avisa. Avisamos Walter aos 80%.");
-    expect(screen().getByText(/^Vazio: o padrão do workspace/).textContent).toBe(
-      "Vazio: o padrão do workspace (US$\u00a050).",
-    );
+    // Nothing typed is the workspace's default, the choice already on.
+    expect(document.querySelector('.newag__tog[aria-pressed="true"]')?.textContent).toContain("US$\u00a050");
   });
 
   test("an app's account or its server's host sits under its name, inside the row; every row has the same shape", async () => {
@@ -257,6 +256,8 @@ describe("Criar agente: steps", () => {
     await proceed();
     expect(title()).toBe("Tudo certo com a Iris?");
     expect(document.querySelector(".newag__review")?.textContent).toContain("Automático ·");
+    // The look as it was picked, beside the name: this step has no preview.
+    expect(document.querySelector(".newag__review .ac-avatar--agent")).not.toBeNull();
     await click(screen().getByRole("button", { name: "Criar Iris" }));
     await settle(8);
     expect(createdWith(state)).toMatchObject({
@@ -347,7 +348,7 @@ describe("Criar agente: steps", () => {
     await click(screen().getByRole("button", { name: "Tenho um arquivo ou link" }));
     const field = screen().getByLabelText("Ou cole um link do GitHub ou a resposta do outro app");
     await press(field, "Enter");
-    expect(screen().getByRole("dialog", { name: "Trazer de um arquivo ou link" })).toBeTruthy();
+    expect(screen().getByRole("dialog", { name: "Importar agentes de um arquivo ou link" })).toBeTruthy();
 
     // A pasted reply: planned, then Importar brings the agent, and the report links to it.
     const reply = {
@@ -415,7 +416,9 @@ describe("Criar agente: steps", () => {
     await open();
     await startAs("Dev");
     expect((screen().getByLabelText("No chat") as HTMLInputElement).value).toBe("ada");
-    expect(document.body.textContent).toContain("@ada já é de outro agente ou pessoa. Que tal @ada-2?");
+    expect(document.body.textContent).toContain(
+      "@ada já é de outro agente ou pessoa. Agentes arquivados ou renomeados continuam com o @ antigo. Que tal @ada-2?",
+    );
     await click(continueButton());
     expect(title()).toBe("Quem é");
     await typeIn(screen().getByLabelText("No chat"), "Ada 2!");
@@ -440,7 +443,9 @@ describe("Criar agente: steps", () => {
     if (ada) Object.assign(ada, { ownerUserId: "u-other", audience: { mode: "owner", userIds: [] } });
     await open(state);
     await startAs("Dev");
-    expect(document.body.textContent).toContain("@ada já é de outro agente ou pessoa. Que tal @ada-2?");
+    expect(document.body.textContent).toContain(
+      "@ada já é de outro agente ou pessoa. Agentes arquivados ou renomeados continuam com o @ antigo. Que tal @ada-2?",
+    );
   });
 
   test("an empty name and @ only complain after trying to go on", async () => {
@@ -516,6 +521,21 @@ describe("Criar agente: steps", () => {
 });
 
 describe("Criar agente: what gets created", () => {
+  test("at Nunca perguntar, writing promises no approval", async () => {
+    const state = seedState();
+    state.approvalsLevel = "never";
+    await open(state);
+    await startAs("QA");
+    await proceed(2);
+    const list = screen().getByRole("list", { name: "Apps e níveis" });
+    await click(
+      within(within(list).getByRole("radiogroup", { name: "Nível em GitHub" })).getByRole("radio", {
+        name: "Ler e escrever",
+      }),
+    );
+    expect(list.textContent).not.toContain("Pede aprovação");
+  });
+
   test("levels: one access write after creation, the chosen connectors kept", async () => {
     const state = await open();
     await startAs("QA");
@@ -670,7 +690,7 @@ describe("Criar agente: what gets created", () => {
     await click(screen().getByRole("button", { name: "Conectar uma IA" }));
     await settle(6);
     // The one flow, over the draft: a plan with no computer yet opens connecting one in place.
-    const box = screen().getByRole("dialog", { name: "Adicionar IA" });
+    const box = screen().getByRole("dialog", { name: "Conectar uma IA" });
     await click(within(box).getByRole("button", { name: "Claude" }));
     await click(within(box).getByRole("button", { name: "Conectar um computador" }));
     const pairing = screen().getByRole("dialog", { name: "Conectar um dispositivo" });
@@ -721,7 +741,7 @@ describe("Criar agente: what gets created", () => {
     await proceed(4);
     await click(screen().getByRole("button", { name: "Conectar uma IA" }));
     await settle(6);
-    const box = screen().getByRole("dialog", { name: "Adicionar IA" });
+    const box = screen().getByRole("dialog", { name: "Conectar uma IA" });
     await click(within(box).getByRole("button", { name: "Claude" }));
     fakeMachinesOf.get(api)?.endLogin("login_1", {
       state: "done",
@@ -794,8 +814,8 @@ describe("Criar agente: what gets created", () => {
     await chooseBrain(/^GPT-5 US/);
     await click(screen().getByRole("button", { name: "Conectar uma IA" }));
     await settle(6);
-    // The same choices as Adicionar IA in Settings.
-    const box = screen().getByRole("dialog", { name: "Adicionar IA" });
+    // The same choices as Conectar uma IA in Settings.
+    const box = screen().getByRole("dialog", { name: "Conectar uma IA" });
     for (const name of ["Claude", "ChatGPT", "Chave de API"])
       expect(within(box).getByRole("button", { name })).toBeTruthy();
     await act(async () => fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" }));
@@ -858,7 +878,7 @@ describe("Criar agente: what gets created", () => {
     await chooseBrain(/^GPT-5 US/);
     await click(screen().getByRole("button", { name: "Conectar uma IA" }));
     await settle(6);
-    const box = screen().getByRole("dialog", { name: "Adicionar IA" });
+    const box = screen().getByRole("dialog", { name: "Conectar uma IA" });
     await click(within(box).getByRole("button", { name: "Chave de API" }));
     await act(async () =>
       fireEvent.change(within(box).getByLabelText("Cole aqui"), {
@@ -1353,12 +1373,14 @@ describe("Criar agente: what gets created", () => {
     const carry = screen().getByRole("switch", { name: "Levar a autonomia" });
     expect(carry.getAttribute("aria-checked")).toBe("true");
     expect(carry.closest(".ac-setrow")?.textContent).toContain(
-      "Não pergunta, como na última escolha. Desligado, começa com Só o que é arriscado.",
+      "Nunca perguntar, como na última escolha. Desligado, começa com Só o arriscado.",
     );
+    expect(modelAndCost()[1]).toContain("Autonomia: Nunca perguntar");
     await proceed();
+    // The review says all of it: no preview beside it.
     const [review, preview] = modelAndCost();
-    expect(review).toContain("Claude Opus 5.5 · Autonomia: Não pergunta");
-    expect(preview).toContain("Autonomia: Não pergunta");
+    expect(review).toContain("Claude Opus 5.5 · Autonomia: Nunca perguntar");
+    expect(preview).toBeUndefined();
     await click(screen().getByRole("button", { name: "Criar Eva" }));
     await settle(8);
     expect(createdWith(state)).toMatchObject({ model: "claude-opus-5-5", autonomy: "never" });
@@ -1397,8 +1419,9 @@ describe("Criar agente: what gets created", () => {
     expect(carry.getAttribute("aria-checked")).toBe("true");
     await click(carry);
     expect(carry.getAttribute("aria-checked")).toBe("false");
+    const lines = [modelAndCost()[1]];
     await proceed();
-    const lines = modelAndCost();
+    lines.push(modelAndCost()[0]);
     expect(lines).toEqual([expect.stringContaining("Automático"), expect.stringContaining("Automático")]);
     for (const line of lines) expect(line).not.toContain("Autonomia");
     await click(screen().getByRole("button", { name: "Criar Eva" }));
@@ -1412,7 +1435,6 @@ describe("Criar agente: what gets created", () => {
     await startAs("QA");
     await proceed(4);
     expect(title()).toBe("Modelo e orçamento");
-    expect(document.body.textContent).toContain("Vazio: o padrão do workspace (US$\u00a050).");
     const field = screen().getByLabelText("Orçamento mensal (US$)") as HTMLInputElement;
     await typeIn(field, "0");
     await click(continueButton());
@@ -1508,23 +1530,24 @@ describe("Criar agente: what gets created", () => {
     expect(document.body.textContent).toContain("Só João, por enquanto");
     await click(screen().getAllByLabelText(/Walter/)[0] as HTMLElement);
     expect(document.body.textContent).toContain("João sempre pode, como responsável.");
-    await proceed(2);
-    // The owner and who can talk each under a label of their own, in the review and the preview: under "Responde a",
+    await proceed();
+    // The owner and who can talk each under a label of their own, in the preview and the review: under "Responde a",
     // next to who can talk, the owner would read as whom the agent replies to.
     const labelled = (rows: string, label: string, value: string) =>
       [...document.querySelectorAll(rows)].map((r) => [
         r.querySelector(label)?.textContent,
         r.querySelector(value)?.textContent,
       ]);
-    expect(labelled(".newag__review .newag__rv", ".newag__rv-k", ".newag__rv-v").slice(5, 7)).toEqual([
-      ["Responsável", "João"],
-      ["Quem pode falar", "Walter e João"],
-    ]);
     expect(labelled(".newag__pv-sec", ".newag__pv-label", ".newag__chips").slice(2, 4)).toEqual([
       ["Responsável", "João"],
       ["Quem pode falar", "Walter e João"],
     ]);
     expect(screen().getByRole("complementary", { name: "Prévia do agente" }).textContent).not.toContain("Responde a");
+    await proceed();
+    expect(labelled(".newag__review .newag__rv", ".newag__rv-k", ".newag__rv-v").slice(5, 7)).toEqual([
+      ["Responsável", "João"],
+      ["Quem pode falar", "Walter e João"],
+    ]);
     await click(screen().getByRole("button", { name: "Criar Iris" }));
     await settle(8);
     expect(createdWith(state)).toMatchObject({
@@ -1628,15 +1651,15 @@ describe("Criar agente: nothing leaves the steps", () => {
     ]);
   });
 
-  test("Conectar outro app opens the apps over the step: what is connected is on the list, the rest connects here", async () => {
+  test("Adicionar app opens the apps over the step: what is connected is on the list, the rest connects here", async () => {
     await open();
     await startAs("QA");
     await proceed(2);
     expect(title()).toBe("Aplicativos");
     const step = screen().getByRole("heading", { level: 1 }).closest(".newag__content") as HTMLElement;
-    expect(within(step).queryByRole("link", { name: /Conectar outro app/ })).toBeNull();
+    expect(within(step).queryByRole("link", { name: /Adicionar app/ })).toBeNull();
     expect(step.textContent).not.toContain("abre Conectores");
-    await click(within(step).getByRole("button", { name: "Conectar outro app" }));
+    await click(within(step).getByRole("button", { name: "Adicionar app" }));
     const picker = screen().getByRole("dialog", { name: "Apps da Iris" });
     expect(picker.querySelector(".ac-dialog__desc")).toBeNull();
     expect(picker.textContent).toContain("Na lista");
@@ -1810,7 +1833,7 @@ describe("Criar agente with Criar agentes alone: an agent of my own, without app
     expect(apps.textContent).toContain("GitHub");
     expect(apps.textContent).toContain("Sem acesso");
     expect(document.querySelector(".newag__quick")).toBeNull();
-    expect(screen().queryByRole("link", { name: /Conectar outro app/ })).toBeNull();
+    expect(screen().queryByRole("link", { name: /Adicionar app/ })).toBeNull();
     await proceed(3);
     await click(screen().getByRole("button", { name: "Criar Iris" }));
     await settle(8);

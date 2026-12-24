@@ -15,7 +15,9 @@ import {
   schema,
   sql,
 } from "@agenteschat/db";
+import { CHANNEL_NAME } from "@agenteschat/ui/channel-refs";
 import { resolveChannelAgentAsks } from "./admin-asks";
+import { answersAppSql } from "./app-answers";
 import { managesAgent, OWNER_COLUMNS, ownsAgent, REACH_COLUMNS } from "./audience";
 import { caches } from "./cache";
 import { noteJoined, writeLeftLine } from "./channel-joins";
@@ -55,7 +57,7 @@ import {
   resolvePermissions,
 } from "./permissions";
 import { refuseRightHand } from "./right-hand";
-import { isRoutineRoomKey } from "./routine-brief";
+import { isHiddenRoomKey } from "./routine-brief";
 import { accountInUse, readRefusal, STANDING_COLUMNS } from "./standing";
 import {
   adminChannelSql,
@@ -71,7 +73,8 @@ const { channels, channelMembers, agents, organizationMembers, organizations, us
 
 export type Channel = typeof channels.$inferSelect;
 
-export const CHANNEL_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+/** A team's channel name, by the rule the apps share. */
+export const CHANNEL_NAME_PATTERN = CHANNEL_NAME;
 
 /** The longest a channel's name may be, in either form. */
 export const CHANNEL_NAME_MAX = 80;
@@ -115,8 +118,9 @@ export const namesChannel = (name: string, typed: string) => nameForm(name) === 
 export const channelNameIs = (typed: string) => sql`lower(${channels.name}) = lower(${typedChannelName(typed)})`;
 
 /**
- * The name a channel is created or renamed to: a team's is lower case, digits, - or _ (`CHANNEL_NAME_PATTERN`); a
- * personal workspace's group conversation keeps what the person wrote (`personalChannelName`).
+ * The name a channel is created or renamed to: a team's is lower-case letters of any script, digits, - or _
+ * (`CHANNEL_NAME_PATTERN`); a personal workspace's group conversation keeps what the person wrote
+ * (`personalChannelName`).
  */
 export async function channelNameFor(db: Database, orgId: string, raw: string): Promise<string> {
   if (await isPersonalWorkspace(db, orgId)) {
@@ -124,10 +128,10 @@ export async function channelNameFor(db: Database, orgId: string, raw: string): 
     if (!name) throw new ValidationError("name: up to 80 characters, on one line", "channel.name_invalid");
     return name;
   }
-  const name = raw.trim().toLowerCase();
+  const name = raw.trim().toLowerCase().normalize("NFC");
   if (name.startsWith("dm-")) throw new ValidationError("Channel names can't start with dm-");
   if (!CHANNEL_NAME_PATTERN.test(name)) {
-    throw new ValidationError("channel name: lower-case letters, digits, - or _ (max 80)");
+    throw new ValidationError("channel name: lower-case letters (Latin ones without accents), digits, - or _ (max 80)");
   }
   return name;
 }
@@ -461,8 +465,8 @@ export async function listChannels(db: Database, userId: string, orgId: string):
     and (u.thread_id is null or ((${userId} = any(u.mentioned_user_ids)
         or ${followsThreadSql(orgId, userId, sql`u.thread_id`)})
       and ${landedAfterSql(u, threadReadAtSql(orgId, userId, sql`u.thread_id`))}))
-    -- Nor one more unread (ADR 0091): it is silent.
-    and u.meta->>'mediaAfter' is null`;
+    -- Nor one more unread (ADR 0091): it is silent, as what my own AI app asked for and reads is for me (ADR 0071).
+    and u.meta->>'mediaAfter' is null and not ${answersAppSql(sql`u.meta`, userId)}`;
   const rows = rowsOf<ChannelListRow>(
     await db.execute(sql`select c.id, c.org_id, c.name, c.topic, c.visibility, c.audience_role_ids, c.created_by_user_id, c.created_at,
         c.group_id, c.position, c.reply_in_threads, c.voice, c.lead_agent_id,
@@ -728,7 +732,7 @@ export async function personReach(db: Database, orgId: string, userId: string) {
     .select({ id: channels.id, dmKey: channels.dmKey })
     .from(channels)
     .where(and(eq(channels.orgId, orgId), isNull(channels.archivedAt), isNull(channels.deletedAt)));
-  const ids = rows.filter((c) => !isRoutineRoomKey(c.dmKey)).map((c) => c.id);
+  const ids = rows.filter((c) => !isHiddenRoomKey(c.dmKey)).map((c) => c.id);
   return [...(await readsOrMayJoin(db, orgId, userId, ids))];
 }
 
@@ -1297,7 +1301,7 @@ export async function listArchivedChannels(db: Database, actorId: string, orgId:
     .limit(200);
   const mine: { id: string; name: string; topic: string; visibility: "public" | "private"; archivedAt: string }[] = [];
   for (const c of rows) {
-    if (isRoutineRoomKey(c.dmKey) || !c.archivedAt || !(await managesChannel(db, membership, actorId, c))) continue;
+    if (isHiddenRoomKey(c.dmKey) || !c.archivedAt || !(await managesChannel(db, membership, actorId, c))) continue;
     mine.push({
       id: c.id,
       name: c.name,

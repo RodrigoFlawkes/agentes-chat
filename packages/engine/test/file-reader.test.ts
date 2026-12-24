@@ -14,7 +14,9 @@ import {
   zip,
 } from "../src";
 import { decodeXmlEntities } from "../src/format";
+import { imageSize } from "../src/image-size";
 import { PNG, pptxFixture, xlsxFixture } from "./file-fixtures";
+import { DOC_PICTURE } from "./office-fixtures";
 
 const bytesOf = (s: string) => new TextEncoder().encode(s);
 const read = (name: string, bytes: Uint8Array, contentType = "application/octet-stream") =>
@@ -51,6 +53,36 @@ describe("openForModel", () => {
     expect(await open("scan.pdf", broken)).toEqual(read("scan.pdf", broken));
     const blank = markdownToPdf("", { fonts: "standard" });
     expect((await open("vazio.pdf", blank)).images?.[0]?.text).toBeUndefined();
+  });
+});
+
+describe("a picture past what an AI is shown", () => {
+  const open = (bytes: Uint8Array) => openForModel({ name: "map.png", contentType: "image/png", bytes });
+
+  test("a smaller copy of it goes, whichever limit it passes: its pixels a side or its bytes", async () => {
+    const wide = await new Bun.Image(DOC_PICTURE).resize(9_000, 90, { fit: "fill" }).png().bytes();
+    // The picture whole, then padding a decoder never reads.
+    const heavy = new Uint8Array(3_600_000);
+    heavy.set(await new Bun.Image(DOC_PICTURE).resize(3_000, 1_500, { fit: "fill" }).png().bytes());
+    for (const [bytes, size] of [
+      [wide, { width: 2_000, height: 20 }],
+      [heavy, { width: 2_000, height: 1_000 }],
+    ] as const) {
+      const out = await open(bytes);
+      expect(out.note).toContain("a smaller copy of it, at most 2000 pixels a side, is shown to you");
+      const shown = out.images?.[0];
+      expect(shown?.mediaType).toBe("image/webp");
+      expect(imageSize(Buffer.from(shown?.data ?? "", "base64"))).toEqual(size);
+    }
+  });
+
+  test("one that can't be made smaller is refused with its size, never sent for the provider to refuse", async () => {
+    const huge = new Uint8Array(DOC_PICTURE);
+    new DataView(huge.buffer).setUint32(16, 12_000);
+    new DataView(huge.buffer).setUint32(20, 9_000);
+    const out = await open(huge);
+    expect(out.images).toBeUndefined();
+    expect(out.note).toContain("It is a picture of 12000 × 9000 pixels, past the 8000 a side an AI is shown at once");
   });
 });
 

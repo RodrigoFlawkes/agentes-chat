@@ -91,7 +91,7 @@ function EventLine({ message, kind, view }: { message: Message; kind: string; vi
         <MessageBody body={text} resolveMention={dir.mentionName} mentionTone={dir.mentionTone} />
       </div>
     ) : null;
-  if (github && (text || answer)) {
+  if (github) {
     // A quiet word and its chevron, as every event's: never a plated button beside the sentence.
     const more = text && (
       <EventPillMore className="cn-github__more" open={open} onClick={toggle}>
@@ -170,10 +170,13 @@ function GitHubEventCard({
             {!action && clock}
             {label}
             {action && (
-              <span className="cn-github__end">
-                {clock}
-                {action}
-              </span>
+              <>
+                {" "}
+                <span className="cn-github__end">
+                  {clock}
+                  {action}
+                </span>
+              </>
             )}
           </div>
         )}

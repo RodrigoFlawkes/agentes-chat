@@ -25,6 +25,7 @@ import { can, getMembership, type Membership, requirePermission } from "../organ
 import { enqueue } from "../outbox";
 import { hasContact } from "../outside";
 import { isRightHandId, rightHandId } from "../right-hand";
+import { isMailRoomKey } from "../routine-brief";
 import { enqueueIndex, userVisibleChannels } from "../search";
 import { type Plan, planConsolidation } from "./judgments";
 
@@ -330,7 +331,9 @@ export async function howToChannels(
   channel: { id: string; kind: string; dmKey: string | null },
   text: string,
 ): Promise<string[]> {
-  return isAgentOnlyDm(channel) && !(await namesSomeone(db, orgId, text)) ? [] : [channel.id];
+  // What a stranger wrote never reaches the agent's other work by itself.
+  if (!isAgentOnlyDm(channel) || isMailRoomKey(channel.dmKey)) return [channel.id];
+  return (await namesSomeone(db, orgId, text)) ? [channel.id] : [];
 }
 
 // ── Writing ──────────────────────────────────────────────────────────────────
@@ -362,6 +365,9 @@ export interface NewContextItem {
   disputed?: boolean;
 }
 
+/** The most text one item keeps. */
+export const MAX_ITEM_CHARS = 8000;
+
 /** Inserts an item (content checked) and enqueues its indexing, in the caller's transaction. */
 export async function insertContextItem(tx: Executor, input: NewContextItem): Promise<ContextItem> {
   const link = memoryLink(input.link);
@@ -377,7 +383,7 @@ export async function insertContextItem(tx: Executor, input: NewContextItem): Pr
       agentId: input.agentId ?? null,
       subjectKey: normalizeSubject(input.subject ?? input.title ?? input.content.slice(0, 120)),
       title: (input.title ?? "").slice(0, 300),
-      content: input.content.slice(0, 8000),
+      content: input.content.slice(0, MAX_ITEM_CHARS),
       link,
       sourceIds: input.sourceIds ?? [],
       channelIds: [...new Set(input.channelIds ?? [])],
@@ -836,7 +842,7 @@ async function loadItem(db: Database, orgId: string, itemId: string) {
 }
 
 /**
- * A person edits an item: content edits create a new version (history kept),
+ * A person edits an item: content and title edits create a new version (history kept),
  * pin and archive change it in place. An edit by a person is human evidence.
  */
 export async function editContextItem(
@@ -852,18 +858,22 @@ export async function editContextItem(
   const onlyConfirms =
     input.confirmed === true &&
     input.content === undefined &&
+    input.title === undefined &&
     input.pinned === undefined &&
     input.archived === undefined;
   if (!onlyConfirms || !(await saidBy(db, actorId, item))) await requireEdit(db, actorId, item);
+  const edited =
+    (input.content !== undefined && input.content !== item.content) ||
+    (input.title !== undefined && input.title !== item.title);
   // A rule passes `requireEdit` only for its giver, the agent's owner or an admin: people who may give it anyway.
-  if (input.content !== undefined && input.content !== item.content && item.kind !== "rule") {
-    await checkPermissionText(judge, orgId, `${input.title ?? item.title ?? ""}\n${input.content}`, {
+  if (edited && item.kind !== "rule") {
+    await checkPermissionText(judge, orgId, `${input.title ?? item.title}\n${input.content ?? item.content}`, {
       db,
       userId: actorId,
     });
   }
   let current = item;
-  if (input.content !== undefined && input.content !== item.content) {
+  if (edited) {
     current = await db.transaction((tx) =>
       supersede(tx, item, {
         orgId,

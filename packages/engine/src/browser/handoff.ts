@@ -46,6 +46,7 @@ import {
 import { appPageLink, namesOwnApp } from "../message-links";
 import { insertMessage, MAX_MESSAGE_LENGTH, messageView } from "../messages";
 import { missionOfRun } from "../mission-context";
+import { OPEN_MISSION_STATUSES } from "../mission-limits";
 import {
   browserHandoffRecipient,
   humanBehindRun,
@@ -69,6 +70,7 @@ import {
   toolMachineId,
   viewerScope,
 } from "../right-hand-seats";
+import { ACTIVE_RUN_STATUSES } from "../run-inbox";
 import { resumeRunWithResult } from "../run-resume";
 import { bodyCode, runWhere } from "../run-tools";
 import { SandboxUnavailableError } from "../sandbox";
@@ -89,7 +91,7 @@ import {
 } from "./types";
 
 const { browserHandoffs, agentRuns, agents, callParticipants, calls, channelMembers, channels } = schema;
-const { machines, messages, users } = schema;
+const { machines, messages, missions, users } = schema;
 
 export type BrowserHandoffRow = typeof browserHandoffs.$inferSelect;
 export type BrowserHandoffStatus = BrowserHandoffRow["status"];
@@ -138,7 +140,7 @@ const SCREENS: Record<ScreenKind, Screen> = {
     read: "browser_read",
     on: "in your browser",
     tool: { name: "browser_open", scope: BROWSER_SCOPE },
-    // The one its browser tools last used: a mission's or its own, whichever run used it.
+    // Another one while a run or a mission has it there (`browserElsewhere`), else its own.
     machine: (agent) => agent.browserMachineId ?? agent.machineId,
     ask: { tool: ASK_PERSON_TOOL, card: "Help needed in the browser", code: "browser_handoff" },
   },
@@ -329,8 +331,14 @@ async function lastAskFailed(db: Database, orgId: string, runId: string): Promis
   return last?.status === "failed";
 }
 
-/** A page as the agent reads it: the title (the site's words, quoted) and the address. */
-const pageText = (p: BrowserPage) => (p.title ? `${JSON.stringify(p.title.slice(0, 120))} at ${p.url}` : p.url);
+/**
+ * A page as the agent reads it: the title (the site's words, quoted) and the address, without what follows `?` or `#`:
+ * a person who just signed in may be on a page whose address carries the sign-in's code or token.
+ */
+const pageText = (p: BrowserPage) => {
+  const address = p.url.replace(/[?#].*$/s, "");
+  return p.title ? `${JSON.stringify(p.title.slice(0, 120))} at ${address}` : address;
+};
 
 /** The facts of a person's turn, on their own line; their note quoted as their own words. */
 function factsText(result: BrowserHandoffResult, facts?: HandoffFacts, screen: ScreenKind = "browser"): string {
@@ -660,8 +668,8 @@ export async function requireBrowserControl(
 /**
  * Whether the agent's Chrome runs on its desktop (ADR 0058 §7), so both screens show one window: it may use
  * its desktop, or its browser while it is in a call (`showsDesktop`), its browser runs on its own computer
- * (`machineId`: the one it is about to run on; by default the one its browser last used), and that computer serves
- * desktops. Its browser requests say so (`desktop`).
+ * (`machineId`: the one it is about to run on; by default the one it runs on now, `browserMachineOf`), and that
+ * computer serves desktops. Its browser requests say so (`desktop`).
  */
 export async function browserOnDesktop(db: Executor, orgId: string, agentId: string, machineId?: string) {
   const [agent] = await db
@@ -671,7 +679,7 @@ export async function browserOnDesktop(db: Executor, orgId: string, agentId: str
   // The right hand's own is the computer each seat sits on, where that seat has its desktop (ADR 0175).
   const placed = isRightHand(agent) && machineId && (await rightHandPlaceOn(db, orgId, machineId));
   const own = placed ? machineId : await toolMachineId(db, agent);
-  if (!agent || !own || (machineId ?? agent.browserMachineId ?? own) !== own) return false;
+  if (!agent || !own || (machineId ?? (await browserMachineOf(db, orgId, agentId))) !== own) return false;
   const [machine] = await db
     .select()
     .from(machines)
@@ -732,12 +740,52 @@ class SameWindowError extends ConflictError {
 }
 
 /**
+ * The other computer the agent's browser is on (`agents.browser_machine_id`), or null: on its own. It counts only
+ * while a run that moved it there goes on, or a mission there is open: past them the agent's next command runs on its
+ * own computer, and a pointer still naming another one (the computer it left) is old. The right hand is on no computer
+ * of its own: its last one stands.
+ */
+export async function browserElsewhere(
+  db: Executor,
+  agent: Pick<typeof agents.$inferSelect, "id" | "orgId" | "machineId" | "browserMachineId" | "builtin">,
+): Promise<string | null> {
+  const at = agent.browserMachineId;
+  if (!at || at === agent.machineId || isRightHand(agent)) return at;
+  const [mission] = await db
+    .select({ id: missions.id })
+    .from(missions)
+    .where(
+      and(
+        eq(missions.orgId, agent.orgId),
+        eq(missions.agentId, agent.id),
+        eq(missions.machineId, at),
+        inArray(missions.status, [...OPEN_MISSION_STATUSES]),
+      ),
+    )
+    .limit(1);
+  if (mission) return at;
+  const [run] = await db
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.orgId, agent.orgId),
+        eq(agentRuns.agentId, agent.id),
+        eq(agentRuns.browserMachineId, at),
+        inArray(agentRuns.status, [...ACTIVE_RUN_STATUSES]),
+      ),
+    )
+    .limit(1);
+  return run ? at : null;
+}
+
+/**
  * The computer an agent's screen runs on now: an open handoff's, else the
- * screen's own choice (for the browser `agents.browser_machine_id`, else the
- * agent's own computer).
+ * screen's own choice (for the browser `browserElsewhere`, else the agent's
+ * own computer).
  */
 export async function browserMachineOf(
-  db: Database,
+  db: Executor,
   orgId: string,
   agentId: string,
   screen: ScreenKind = "browser",
@@ -747,6 +795,7 @@ export async function browserMachineOf(
   if (open) return open.machineId;
   const [agent] = await db
     .select({
+      id: agents.id,
       orgId: agents.orgId,
       machineId: agents.machineId,
       browserMachineId: agents.browserMachineId,
@@ -758,7 +807,8 @@ export async function browserMachineOf(
   // The right hand's screen is the one of the seat named (ADR 0175), on the computer that seat sits on.
   const machineId =
     isRightHand(agent) && person ? (await seatPlaceOf(db, orgId, person)).machineId : await toolMachineId(db, agent);
-  return SCREENS[screen].machine({ ...agent, machineId });
+  const browserMachineId = screen === "browser" ? await browserElsewhere(db, agent) : null;
+  return SCREENS[screen].machine({ machineId, browserMachineId });
 }
 
 async function loadHandoff(db: Executor, orgId: string, handoffId: string) {

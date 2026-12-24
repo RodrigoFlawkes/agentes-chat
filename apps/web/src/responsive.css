@@ -44,7 +44,7 @@
     box-shadow: none;
   }
   .shell__work > .outages,
-  .shell__notices > .ac-morph__in > .outages {
+  .shell__notices-list > .outages {
     margin-bottom: 0;
     border-radius: 0;
     box-shadow: none;
@@ -77,7 +77,7 @@
     align-items: center;
     gap: 8px;
     padding: 0 4px;
-    font-size: 15px;
+    font-size: var(--text-base);
     font-weight: 650;
   }
   .shell__bar-name {
@@ -189,7 +189,7 @@
   .channel__title {
     display: block;
     min-width: 0;
-    font-size: 17px;
+    font-size: var(--text-h3);
     overflow-wrap: anywhere;
   }
   /* A DM's name, its pill 8 after it on its capitals, and under it when both don't fit. */
@@ -292,13 +292,6 @@
   }
 }
 
-/* Centered card pages on a phone (invite, onboarding) */
-@media (max-width: 640px) {
-  .center {
-    padding: calc(env(safe-area-inset-top, 0px) + 24px) 16px calc(env(safe-area-inset-bottom, 0px) + 32px);
-  }
-}
-
 /* ── Touch: 40px targets, 16px fields ── */
 @media (pointer: coarse) {
   .sidebar__item,
@@ -309,7 +302,7 @@
 }
 @media (max-width: 760px), (pointer: coarse) {
   .wiki-editor__text {
-    font-size: 16px;
+    font-size: var(--text-lg);
   }
   /* No keyboard hints on a touch screen or at phone width (the kit's own: components.css). */
   .sidebar__goto-keys,
@@ -386,7 +379,7 @@
   .agp-tabs .ac-tab {
     height: 44px;
     padding: 0 10px;
-    font-size: 13.5px;
+    font-size: var(--text-sm);
   }
   /* The tokens go on the time's line: beside the words they kept their one line and squeezed a failure's reason to a
      word a line. */
@@ -480,7 +473,7 @@
   .agp-tabs .ac-tab {
     height: 44px;
     padding: 0 10px;
-    font-size: 13.5px;
+    font-size: var(--text-sm);
   }
   .agp-run {
     grid-template-columns: minmax(0, 1fr) auto;

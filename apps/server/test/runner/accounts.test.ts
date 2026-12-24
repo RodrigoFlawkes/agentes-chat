@@ -15,11 +15,14 @@ import path from "node:path";
 import {
   accountCodeAad,
   CLAUDE_AUTH_PROTOCOL,
+  CLI_FETCH_WORDS,
+  CURSOR_KEY_PROVIDER,
   claudeLoginMethodsOf,
   MACHINE_PROTOCOL_VERSION,
   type MachineRequest,
   parseBrainEvent,
   parseRunnerFrame,
+  signInRefusal,
 } from "@agenteschat/adapters/machine-protocol";
 import { sealSecret } from "@agenteschat/adapters/secret-box";
 import {
@@ -49,6 +52,7 @@ import {
   watchGrokAuth,
   withoutContainers,
 } from "../../runner/accounts";
+import { RunnerError } from "../../runner/errors";
 import { claudePlan } from "../../runner/executors";
 import { describeRequest, type HandlerContext, handleRequest } from "../../runner/handlers";
 import { probeClaudeUsage } from "../../runner/plan-usage";
@@ -486,6 +490,7 @@ test.if(posix)("a CLI that prints no link, or isn't installed, fails the begin a
     (e: Error) => e,
   );
   expect(err?.message).toContain("didn't show a sign-in link");
+  expect((err as RunnerError | null)?.code).toBe("internal");
   expect(existsSync(path.join(root, "claude_code", id))).toBe(false);
   expect(await errorCode(() => m.status(id))).toBe("not_found");
 
@@ -495,6 +500,8 @@ test.if(posix)("a CLI that prints no link, or isn't installed, fails the begin a
     (e: Error) => e,
   );
   expect(err2?.message).toContain("not installed");
+  // The apps say it isn't installed, not that the computer didn't answer.
+  expect((err2 as RunnerError | null)?.code).toBe("tool_missing");
   expect(existsSync(path.join(missing.root, "claude_code", LOGIN(6)))).toBe(false);
   // Behind the auth egress prefix too, which would otherwise start and exit 127.
   const prefixed = setup({
@@ -508,6 +515,176 @@ test.if(posix)("a CLI that prints no link, or isn't installed, fails the begin a
     (e: Error) => e,
   );
   expect(err3?.message).toContain("not installed");
+});
+
+test.if(posix)("every sign-in through a CLI makes that CLI ready first; a key's asks for none", async () => {
+  const prepared: string[] = [];
+  const { m, root } = setup({
+    commands: {
+      claude_code: ["/nonexistent/claude-xyz"],
+      codex: ["/nonexistent/codex-xyz"],
+      cursor: ["/nonexistent/cursor-xyz"],
+      grok: ["/nonexistent/grok-xyz"],
+    },
+    prepare: async (kind) => {
+      prepared.push(kind);
+    },
+  });
+  for (const [i, kind] of (["claude_code", "codex", "cursor", "grok"] as const).entries()) {
+    const err = await m.begin(kind, LOGIN(40 + i)).then(
+      () => null,
+      (e: RunnerError) => e,
+    );
+    expect(prepared).toEqual([kind]);
+    expect(signInRefusal(err?.code ?? "", err?.message ?? "")).toBe("missing");
+    expect(existsSync(path.join(root, kind, LOGIN(40 + i)))).toBe(false);
+    prepared.length = 0;
+  }
+  await m.begin("cursor", LOGIN(45), false, undefined, CURSOR_KEY_PROVIDER);
+  expect(prepared).toEqual([]);
+});
+
+test.if(posix)("a CLI the runner brings for the sign-in is the one it signs in with", async () => {
+  const commands: Record<string, string[]> = { codex: ["/nonexistent/codex-xyz"] };
+  const { m } = setup({
+    commands,
+    prepare: async (kind) => {
+      commands[kind] = [process.execPath, FAKE];
+    },
+  });
+  expect((await m.begin("codex", LOGIN(46))).url).toStartWith("https://");
+});
+
+test.if(posix)("a CLI that can't be fetched fails the begin with why, and leaves nothing", async () => {
+  const { m, root } = setup({
+    prepare: async () => {
+      throw new RunnerError("internal", `Couldn't get Codex ready on this computer: ${CLI_FETCH_WORDS.disk_full}.`);
+    },
+  });
+  const err = await m.begin("codex", LOGIN(47)).then(
+    () => null,
+    (e: RunnerError) => e,
+  );
+  expect(signInRefusal(err?.code ?? "", err?.message ?? "")).toBe("disk_full");
+  expect(existsSync(path.join(root, "codex", LOGIN(47)))).toBe(false);
+});
+
+test.if(posix)("signing in again keeps the login there until its CLI is ready", async () => {
+  let prepare = async () => {};
+  const { m, root } = setup({ lending: { chown: async () => {} }, prepare: () => prepare() });
+  const id = LOGIN(48);
+  const auth = path.join(root, "codex", id, "auth.json");
+  const lent = path.join(root, "codex", `${id}.lent`);
+  await m.begin("codex", id);
+  await waitFor(() => m.status(id).state !== "waiting", 5000);
+  expect(m.status(id).state).toBe("done");
+  expect(await m.lendTo("codex", id, 21001)).toBe(true);
+
+  // For all agents now, which starts it over: a CLI that can't be fetched leaves it as it was.
+  prepare = async () => {
+    throw new RunnerError("internal", `Couldn't get Codex ready on this computer: ${CLI_FETCH_WORDS.disk_full}.`);
+  };
+  const again = () => m.begin("codex", id, true, undefined, undefined, true);
+  expect(await errorCode(again)).toBe("internal");
+  expect(existsSync(auth)).toBe(true);
+  expect(existsSync(lent)).toBe(true);
+
+  // Lent while the CLI is fetched: root still takes it back and empties it before it writes there.
+  const other = LOGIN(49);
+  const otherLent = path.join(root, "codex", `${other}.lent`);
+  prepare = async () => {};
+  await m.begin("codex", other);
+  await waitFor(() => m.status(other).state !== "waiting", 5000);
+  const theirs = path.join(root, "codex", other, "from-the-agent");
+  prepare = async () => {
+    expect(await m.lendTo("codex", other, 21002)).toBe(true);
+    writeFileSync(theirs, "");
+  };
+  expect((await m.begin("codex", other, true)).url).toStartWith("https://");
+  expect(existsSync(otherLent)).toBe(false);
+  expect(existsSync(theirs)).toBe(false);
+
+  // Removed while the CLI is fetched: nothing is left to sign in to.
+  prepare = async () => void (await m.remove("codex", id));
+  expect(await errorCode(again)).toBe("not_found");
+  expect(existsSync(path.join(root, "codex", id))).toBe(false);
+});
+
+test.if(posix)("a runner that stops while the CLI is fetched leaves the login there", async () => {
+  let prepare = async () => {};
+  const { m, root } = setup({ lending: { chown: async () => {} }, prepare: () => prepare() });
+  const id = LOGIN(50);
+  await m.begin("codex", id);
+  await waitFor(() => m.status(id).state !== "waiting", 5000);
+  expect(await m.lendTo("codex", id, 21001)).toBe(true);
+  prepare = () => m.close();
+  expect(await errorCode(() => m.begin("codex", id, true, undefined, undefined, true))).toBe("internal");
+  expect(existsSync(path.join(root, "codex", id, "auth.json"))).toBe(true);
+  expect(existsSync(path.join(root, "codex", `${id}.lent`))).toBe(true);
+});
+
+test.if(posix)("of two sign-ins on one account, the one whose CLI comes later leaves the first alone", async () => {
+  let prepare = async () => {};
+  const { m, root } = setup({ lending: { chown: async () => {} }, prepare: () => prepare() });
+  const id = LOGIN(51);
+  await m.begin("codex", id);
+  await waitFor(() => m.status(id).state !== "waiting", 5000);
+  const again = () => m.begin("codex", id, true, undefined, undefined, true);
+  const kept = path.join(root, "codex", id, "first-one");
+  prepare = async () => {
+    prepare = async () => {};
+    await again();
+    expect(m.status(id).state).toBe("waiting");
+    writeFileSync(kept, "");
+    // Lent as far as the folder says: without the check, the later one would empty it.
+    writeFileSync(path.join(root, "codex", `${id}.lent`), "21001");
+  };
+  expect(await errorCode(again)).toBe("bad_request");
+  expect(existsSync(kept)).toBe(true);
+});
+
+test.if(posix)("of two sign-ins that wait for one download, only one goes on", async () => {
+  let prepare = async () => {};
+  const { m } = setup({ lending: { chown: async () => {} }, prepare: () => prepare() });
+  const id = LOGIN(52);
+  await m.begin("codex", id);
+  await waitFor(() => m.status(id).state !== "waiting", 5000);
+  expect(await m.lendTo("codex", id, 21001)).toBe(true);
+  const download = Promise.withResolvers<void>();
+  prepare = () => download.promise;
+  const again = () => m.begin("codex", id, true, undefined, undefined, true);
+  const both = [again(), errorCode(again)] as const;
+  download.resolve();
+  expect((await both[0]).url).toStartWith("https://");
+  expect(await both[1]).toBe("bad_request");
+  await waitFor(() => m.status(id).state !== "waiting", 5000);
+  expect(m.status(id).state).toBe("done");
+  // The account is free again once that one ended.
+  prepare = async () => {};
+  expect((await again()).url).toStartWith("https://");
+});
+
+test.if(posix)("signing in again waits for a lend still being written, then starts over", async () => {
+  let prepare = async () => {};
+  const { m, root } = setup({ lending: { chown: async () => {} }, prepare: () => prepare() });
+  const id = LOGIN(53);
+  await m.begin("codex", id);
+  await waitFor(() => m.status(id).state !== "waiting", 5000);
+  const theirs = path.join(root, "codex", id, "from-the-agent");
+  let lend = Promise.resolve(false);
+  prepare = async () => {
+    lend = m.lendTo("codex", id, 21001).then((ok) => {
+      writeFileSync(theirs, "");
+      return ok;
+    });
+    // The lend holds the folder's turn, and its mark isn't written yet.
+    const { folderOps } = m as unknown as { folderOps: Map<string, unknown> };
+    while (!folderOps.has(id)) await new Promise((r) => setImmediate(r));
+  };
+  expect((await m.begin("codex", id, true)).url).toStartWith("https://");
+  expect(await lend).toBe(true);
+  expect(existsSync(path.join(root, "codex", `${id}.lent`))).toBe(false);
+  expect(existsSync(theirs)).toBe(false);
 });
 
 test.if(posix)("a sign-in nobody finishes expires: the CLI is killed and the folder removed", async () => {

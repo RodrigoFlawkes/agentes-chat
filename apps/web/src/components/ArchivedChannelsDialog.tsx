@@ -4,6 +4,7 @@ import { formatShortDate } from "@agenteschat/client/lib/format";
 import { Button, Dialog, DialogBody, EmptyState, Icon } from "@agenteschat/ui";
 import { useTranslation } from "react-i18next";
 import { useRestoreChannel } from "@/components/entity-menus";
+import { ErrorState, LoadingList } from "@/components/Loading";
 import { useOrg } from "@/components/org-context";
 
 /**
@@ -25,7 +26,11 @@ export function ArchivedChannelsDialog({ open, onClose }: { open: boolean; onClo
       closeLabel={t("common.close")}
     >
       <DialogBody>
-        {list.isSuccess && channels.length === 0 ? (
+        {list.isPending ? (
+          <LoadingList count={3} trailing />
+        ) : list.isError && !list.data ? (
+          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        ) : channels.length === 0 ? (
           <EmptyState size="panel" icon="archive" title={t("channel.archivedNone")} />
         ) : (
           <ul className="archived-channels" aria-label={t("channel.archivedTitle")}>

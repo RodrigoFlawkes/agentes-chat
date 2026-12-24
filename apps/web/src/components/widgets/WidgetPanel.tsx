@@ -38,6 +38,7 @@ import { useSent } from "@/components/EditInPlace";
 import { useOrg } from "@/components/org-context";
 import { useNow } from "@/hooks/useNow";
 import { useToast } from "@/lib/toast";
+import { AllowWidgetDialog } from "./AllowWidgetDialog";
 import { EditWidgetDialog } from "./EditWidgetDialog";
 import { failureText, OPEN_WIDGET_SIZE, useWidgetAgent, useWidgetCardParts, widgetTitle } from "./parts";
 import { RemoveWidgetDialog } from "./RemoveWidgetDialog";
@@ -102,7 +103,7 @@ export function WidgetPanel({
         onDone={() => setNaming(null)}
       />
     ) : widget?.canEdit ? (
-      // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a pointer shortcut; the menu also offers Rename by keyboard
+      // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a pointer shortcut; Edit widget names it by keyboard
       <span className="wd__title" onClick={startNaming}>
         {shown}
       </span>
@@ -130,14 +131,7 @@ export function WidgetPanel({
       className="wd"
       actions={
         widget?.canEdit && naming === null ? (
-          <WidgetPanelActions
-            key={widget.id}
-            orgId={orgId}
-            widget={widget}
-            onRename={startNaming}
-            onClose={onClose}
-            onArrange={onArrange}
-          />
+          <WidgetPanelActions key={widget.id} orgId={orgId} widget={widget} onClose={onClose} onArrange={onArrange} />
         ) : undefined
       }
     >
@@ -160,13 +154,11 @@ export function WidgetPanel({
 function WidgetPanelActions({
   orgId,
   widget,
-  onRename,
   onClose,
   onArrange,
 }: {
   orgId: string;
   widget: WidgetDetail;
-  onRename: () => void;
   onClose: () => void;
   onArrange?: (() => void) | undefined;
 }) {
@@ -197,9 +189,6 @@ function WidgetPanelActions({
           }
         >
           {t("widgets.menu.refresh")}
-        </MenuItem>
-        <MenuItem icon="edit" onSelect={onRename}>
-          {t("widgets.panel.rename")}
         </MenuItem>
         {onArrange && (
           <MenuItem
@@ -237,13 +226,16 @@ function PanelBody({ orgId, widget }: { orgId: string; widget: WidgetDetail }) {
   const refresh = useRefreshWidget(orgId);
   useBuildOnceAi(orgId, widget, widget.canEdit);
   const say = (e: unknown) => toast.show(errorText(t, e, i18n.language), "error");
+  const [allowing, setAllowing] = useState(false);
   const { name, color, status, ...parts } = useWidgetCardParts(widget, {
     now,
     resolving: refresh.isPending,
     onResolve: widget.canEdit ? () => refresh.mutate(widget.id, { onError: say }) : undefined,
+    onAllow: widget.canEdit ? () => setAllowing(true) : undefined,
   });
   return (
     <>
+      <AllowWidgetDialog orgId={orgId} widget={widget} open={allowing} onClose={() => setAllowing(false)} />
       <WidgetCard
         className="wd__big"
         inPanel
@@ -314,7 +306,7 @@ function HowItUpdates({
                 align="end"
                 aria-label={t("widgets.menu.schedule")}
                 value={widget.schedule}
-                options={WIDGET_SCHEDULES.map((s) => ({ value: s, label: t(`widgets.schedulesShort.${s}`) }))}
+                options={WIDGET_SCHEDULES.map((s) => ({ value: s, label: t(`widgets.schedules.${s}`) }))}
                 onValueChange={(schedule) =>
                   schedule !== widget.schedule && update.mutate({ widgetId: widget.id, schedule }, { onError: say })
                 }

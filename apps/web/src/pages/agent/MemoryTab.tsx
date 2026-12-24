@@ -29,7 +29,6 @@ import {
   Disclosure,
   diffLines,
   EmptyState,
-  Field,
   GroupHeading,
   Icon,
   InfoHint,
@@ -49,6 +48,7 @@ import { useTranslation } from "react-i18next";
 import { AskAgentButton } from "@/components/AskAgentButton";
 import { HelpLink } from "@/components/HelpLink";
 import { ErrorState, LoadingLine } from "@/components/Loading";
+import { type MemoryDraft, MemoryFields, memoryDraft } from "@/components/MemoryFields";
 import { useOrg } from "@/components/org-context";
 import { useTextLimit } from "@/hooks/useTextLimit";
 import { useLandOn } from "@/lib/land-on";
@@ -69,19 +69,26 @@ import { CardHead, useAgentEdit } from "./context";
 
 /**
  * A change to this agent's instructions (or a skill) the agent's review is weighing (ADR 0219): why and the diff, and
- * "Reviewing…" in its head. Nobody decides it: it is applied or left out in a moment, and then it leaves this list.
+ * who is reviewing it in its head. Nobody decides it: it is applied or left out in a moment, and then it leaves this list.
  */
 function ProposalCard({ proposal }: { proposal: Proposal }) {
   const { t } = useTranslation();
   const { org } = useOrg();
-  const { agent } = useAgentEdit();
+  const { agent, g } = useAgentEdit();
   return (
     <Card as="article" className="agp-card agp-prop" aria-labelledby={`prop-${proposal.id}`}>
       <CardHeader
         id={`prop-${proposal.id}`}
         icon="document"
         title={proposalTitle(t, proposal, org, () => agent.name)}
-        action={<State icon="waiting">{t("proposals.reviewing")}</State>}
+        action={
+          <span className="ac-hintline">
+            <State icon="waiting">{t("proposals.reviewingBy", g)}</State>
+            <InfoHint name={t("common.about", { label: t("proposals.reviewingBy", g) })}>
+              {t("proposals.reviewingHint")}
+            </InfoHint>
+          </span>
+        }
       />
       <p className="agp-why">
         <b>{t("proposals.why")}:</b> {proposalWhy(t, proposal)}
@@ -106,14 +113,14 @@ function LearnedRow({ m }: { m: Memory }) {
   const { agent } = useAgentEdit();
   const toast = useToast();
   const act = useMemoryAction(org.id, agent.id);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<MemoryDraft | null>(null);
   const limit = useTextLimit(FIELD_LIMITS.memory);
-  const tooLong = draft !== null && overLimit(draft, limit);
+  const tooLong = draft !== null && overLimit(draft.text, limit);
   const save = () =>
     draft !== null &&
     !tooLong &&
     act.mutate(
-      { type: "edit", id: m.id, text: draft },
+      { type: "edit", id: m.id, text: draft.text, title: draft.title.trim() },
       {
         onSuccess: () => {
           setDraft(null);
@@ -136,9 +143,7 @@ function LearnedRow({ m }: { m: Memory }) {
         )
       ) : (
         <Locked when={act.isPending}>
-          <Field label={t("agentPage.memory.edit")} id={`learned-${m.id}`}>
-            <Textarea rows={3} limit={limit} value={draft} onChange={(e) => setDraft(e.target.value)} />
-          </Field>
+          <MemoryFields id={`learned-${m.id}`} draft={draft} onChange={setDraft} limit={limit} />
         </Locked>
       )}
       <span className="agp-mem__meta">
@@ -174,7 +179,7 @@ function LearnedRow({ m }: { m: Memory }) {
                 {t("teamMemory.make")}
               </Button>
             )}
-            <Button variant="link" onClick={() => setDraft(m.text)}>
+            <Button variant="link" onClick={() => setDraft(memoryDraft(m))}>
               {t("agentPage.memory.edit")}
             </Button>
             <Button
@@ -195,7 +200,7 @@ function LearnedRow({ m }: { m: Memory }) {
             <Button
               size="sm"
               variant="primary"
-              disabled={!draft.trim() || tooLong}
+              disabled={!draft.text.trim() || tooLong}
               loading={act.isPending}
               onClick={save}
             >

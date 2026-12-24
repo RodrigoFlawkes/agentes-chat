@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { CallKind, CallVoice } from "../calls/types";
+import type { CallAgentAi, CallKind, CallVoice } from "../calls/types";
 import { CALL_AUDIO_DEFAULT, type CallAudio, type MicTrouble } from "./call-audio";
 import { parseCallIdentity } from "./call-card";
 import {
@@ -12,6 +12,7 @@ import {
 } from "./call-faces";
 import type { CallIdleStage } from "./call-idle";
 import { type CallAgentActivity, MY_SPEECH_IDLE, type MySpeech, mySpeechAfter, stampSpeakers } from "./call-room";
+import type { CallNoAnswer } from "./call-seat";
 import { nearBottom } from "./chat";
 
 export type { CallAgentActivity } from "./call-room";
@@ -48,6 +49,12 @@ export interface CallMember {
   weak?: boolean;
   /** Agents only: someone stopped it from speaking (it still listens and answers in the chat). */
   quiet: boolean;
+  /** People only: brought into a direct call without being in its conversation (`CallParticipant.guest`). */
+  guest?: true;
+  /** Not in the call yet, being called or on their way in (`callSeats`); the screens say it, never the room. */
+  waits?: "calling" | "connecting";
+  /** Agents only: why its AI can't answer this person now (`callAiFor`); the call says it, never the room. */
+  ai?: CallAgentAi | null;
 }
 
 /**
@@ -64,6 +71,8 @@ export interface CallSnapshot {
   callId: string | null;
   channelId: string | null;
   kind: CallKind | null;
+  /** I am a guest in it (`CallView.guest`): in the call alone, never in the conversation it is of. */
+  guest: boolean;
   startedAt: string | null;
   /** When the connection dropped (ms since the epoch), while it reconnects: the banner's elapsed time. */
   droppedAt: number | null;
@@ -94,6 +103,8 @@ export interface CallSnapshot {
   problem: CallProblem | null;
   /** Why the last call ended on this device: shown once, then cleared. */
   ended: "left" | "idle" | "ended" | "moved" | "removed" | null;
+  /** Who a direct call rang and never got, with `ended`. */
+  noAnswer: CallNoAnswer | null;
 }
 
 export const CALL_IDLE_SNAPSHOT: CallSnapshot = {
@@ -102,6 +113,7 @@ export const CALL_IDLE_SNAPSHOT: CallSnapshot = {
   callId: null,
   channelId: null,
   kind: null,
+  guest: false,
   startedAt: null,
   droppedAt: null,
   micOn: true,
@@ -121,6 +133,7 @@ export const CALL_IDLE_SNAPSHOT: CallSnapshot = {
   mySpeech: MY_SPEECH_IDLE,
   problem: null,
   ended: null,
+  noAnswer: null,
 };
 
 /** Captions kept: the call's recent lines, scrolled back in their box; older ones are in the recap's transcript. */
@@ -232,6 +245,12 @@ export function withMembers(
     mySpeech: mySpeechAfter(s.mySpeech, Boolean(mine?.speaking), now),
   };
 }
+
+/** Who the room has, as one text that changes only with them; null while this device isn't in it. */
+export const roomIdentities = (s: Pick<CallSnapshot, "callId" | "status" | "members">) =>
+  s.callId === null || s.status === "connecting" || s.members.length === 0
+    ? null
+    : s.members.map((m) => m.identity).join(" ");
 
 /** People in the room now, me included (agents never count for idle). */
 export const peopleIn = (s: Pick<CallSnapshot, "members">) => s.members.filter((m) => m.kind === "person").length;

@@ -353,7 +353,7 @@ describe("⌘K palette", () => {
     const input = screen().getByRole("combobox", { name: "Ir para, ou pedir a um agente" });
     await type(input, "Ada, resume a semana");
     const ask = within(screen().getByRole("listbox", { name: "Resultados" })).getByRole("option", {
-      name: /Ada, resume a semana/,
+      name: /Pedir a Ada: resume a semana/,
     });
     await click(ask);
     await settle(8);

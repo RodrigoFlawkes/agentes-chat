@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createFakeMillionSend } from "@agenteschat/adapters";
 import { and, eq, ne, rowsOf, schema, sql, tracingLogger } from "@agenteschat/db";
 import {
   addRunStep,
@@ -6,6 +7,7 @@ import {
   countToolCall,
   enableOperatorEvents,
   grantScopes,
+  setAgentMailServer,
   type ToolSource,
 } from "@agenteschat/engine";
 import { createLogger } from "../src/logger";
@@ -68,8 +70,9 @@ const KEPT: Record<string, string[]> = {
     "approvals_level",
     "audience_mode",
     "operator_hold_reason",
-    // Not returned: the database holds it to three words (ADR 0298).
+    // Not returned: the database holds each to three words (ADR 0298).
     "call_look",
+    "call_pace",
   ],
   provider_credentials: ["provider"],
   machines: ["name", "kind", "runner_version", "executors.claude.version", "executors.browser.version"],
@@ -467,6 +470,25 @@ beforeAll(async () => {
     scopeType: "agent",
     title: "tripwire memory title",
     content: "tripwire memory",
+  });
+  // An agent's own address and what came to it: the reads count them.
+  setAgentMailServer(createFakeMillionSend({ domain: "agents.example.com" }).mail);
+  const [address] = await db
+    .insert(schema.agentAddresses)
+    .values({ orgId, agentId, address: "tripwire-agent@agents.example.com" })
+    .onConflictDoNothing()
+    .returning();
+  await db.insert(schema.agentMailItems).values({
+    orgId,
+    agentId,
+    addressId: address?.id ?? null,
+    direction: "in",
+    state: "received",
+    fromAddress: "tripwire-sender@example.com",
+    fromName: "tripwire sender",
+    subject: "tripwire subject",
+    text: "tripwire email",
+    at: new Date(),
   });
   await db.insert(schema.hosts).values({ host: "app.northwind.example", name: "Northwind Studio", accent: "#7c3aed" });
   await db.insert(schema.cliReleases).values({
@@ -1215,6 +1237,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   enableOperatorEvents(false);
+  setAgentMailServer(null);
   await t.close();
 });
 

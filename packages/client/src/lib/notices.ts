@@ -30,6 +30,7 @@ export const NOTICE_KINDS = [
   "first_delivery",
   "code_session",
   "video_result",
+  "coding_session",
   "call_ask",
 ] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
@@ -66,6 +67,8 @@ export const AGENT_ONLY_NOTICES: ReadonlySet<string> = new Set<NoticeKind>([
   "first_delivery",
   // A clip it started ended (ADR 0293): the clip posts by itself; a failure, the agent tells.
   "video_result",
+  // A coding session it wrote to ended its turn (ADR 0320): the agent tells what came of it.
+  "coding_session",
   // Work asked out loud in a call (ADR 0298): people heard the ask, and hear the answer.
   "call_ask",
 ]);
@@ -340,6 +343,7 @@ export function noticeView(
     case "run_stopped":
     case "first_delivery":
     case "video_result":
+    case "coding_session":
     case "call_ask":
       return line("chat.notice.other", { name: names.author });
     default:

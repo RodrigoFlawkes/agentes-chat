@@ -22,6 +22,8 @@ describe("the phone's calls", () => {
       ["POST", `${base}/api/app/organizations/o1/calls/call-1/people`, { userId: "u-ana" }],
       ["DELETE", `${base}/api/app/organizations/o1/calls/call-1/agents/agent-1/screen`, null],
     ]);
-    expect(calls.previewUrl("o1", "v1", "en")).toBe(`${base}/api/app/organizations/o1/voices/v1/preview?lang=en`);
+    expect(calls.previewUrl("o1", "v1", "en", "slower")).toBe(
+      `${base}/api/app/organizations/o1/voices/v1/preview?lang=en&pace=slower`,
+    );
   });
 });

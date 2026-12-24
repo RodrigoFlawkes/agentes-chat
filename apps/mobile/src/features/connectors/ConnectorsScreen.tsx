@@ -349,7 +349,6 @@ function Apps() {
   const catalogFailed = catalog.isError && !catalog.data;
   const loading = catalog.isLoading || connections.isLoading || servers.isLoading || (!personal && maestri.isLoading);
   const empty = connectedCount === 0 && installed.length === 0 && !(personal && mailboxes.length > 0);
-  // As a section sheet's first screen (the iPhone's toolbar) the sheet's close leads the bar (`SheetClose`).
   const bar: HeaderAction[] = mayAdd
     ? [{ icon: "plus", sf: "plus", label: t("connectors.add"), onPress: toStore }]
     : [];

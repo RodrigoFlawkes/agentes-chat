@@ -148,6 +148,8 @@ export function fallbackTarget(data: PushOpenData): OpenTarget | null {
   // Members, where they now are.
   if (kind === "join_request") return { to: "/org/$orgId/settings/$section", params: { section: "invites" } };
   if (kind === "invitation_accepted") return { to: "/org/$orgId/settings/$section", params: { section: "members" } };
+  if (kind === "mail_paused" || kind === "mail_domain")
+    return { to: "/org/$orgId/settings/$section", params: { section: "email" } };
   // Settings › Computers is Devices now: its old address redirects there.
   if (
     kind === "machine_connected" ||

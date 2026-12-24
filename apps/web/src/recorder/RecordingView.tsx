@@ -20,12 +20,13 @@ import {
   rolesQuery,
 } from "@agenteschat/client";
 import { applyFaceEvent, FACE_IDLE } from "@agenteschat/client/lib/call-faces";
+import { GONE } from "@agenteschat/client/lib/call-seat";
 import { type CallMember, createCallStore, receiveCaption, useCallSnapshot } from "@agenteschat/client/lib/call-store";
 import { ErrorBoundary } from "@agenteschat/client/lib/error-boundary";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CallsContext, type CallsValue, useCallState } from "@/calls/CallProvider";
-import { CallClock, CallStage } from "@/calls/CallStage";
+import { CallStage, CallTime } from "@/calls/CallStage";
 import { type CallMedia, CallMediaContext, type CallMediaStatus, createVideoViews } from "@/calls/media";
 import { RecordingBadge } from "@/calls/recording";
 import { StageActs } from "@/calls/stage-work";
@@ -92,7 +93,7 @@ function RecorderCalls({
 }: {
   session: RecorderSession;
   client: RecorderClient;
-  /** A member the directory doesn't know joined: the session again, for their name and face. */
+  /** Someone the directory doesn't know rings or joined: the session again, for their name and face. */
   onSession: () => void;
   children: ReactNode;
 }) {
@@ -134,10 +135,16 @@ function RecorderCalls({
       captionsOn: captions,
       micOn: false,
     });
+    const named = (drawn: { id: string }[]) => {
+      if (drawn.some((p) => !known.current.has(p.id))) refresh.current();
+    };
     const stop = new AbortController();
     void client.events((event) => {
       if (event.type === RECORDER_STOP) return end();
       applyCallEvent(qc, orgId, event);
+      // Whoever is brought in has a tile from their first ring, long before the room has them.
+      const seats = (event as { call?: CallView }).call?.participants ?? [];
+      named(seats.filter((p) => !GONE.has(p.state)));
       if (event.type === "call.ended") end();
       for (const listener of listeners) listener(event);
     }, stop.signal);
@@ -150,7 +157,7 @@ function RecorderCalls({
       on: {
         members: (members: CallMember[]) => {
           store.set({ members });
-          if (members.some((m) => !known.current.has(m.id))) refresh.current();
+          named(members);
         },
         face: (identity: string, event: Parameters<typeof applyFaceEvent>[1]) =>
           store.set((s) => ({
@@ -271,7 +278,7 @@ export function RecordingView({
             {/* Over the stage, and beside a shared screen: after it here, for the stylesheet to tell which. */}
             <header className="rec-view__head">
               <b>{session.channel.title}</b>
-              <CallClock since={session.call.startedAt} />
+              <CallTime channelId={session.call.channelId} since={session.call.startedAt} />
               <RecordingBadge channelId={session.call.channelId} size="sm" />
             </header>
           </main>

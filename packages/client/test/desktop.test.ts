@@ -355,11 +355,18 @@ describe("the browser card on the agent's screen (ADR 0058 §7)", () => {
     const preview = { preview: true };
     expect(desktopCloseState(4502, "desktop_off", preview)).toEqual({ state: "ended", retry: "never" });
     expect(desktopCloseState(4429, "preview_yield", preview)).toEqual({ state: "busy", retry: "never" });
+    // A call's tile has nothing else to show: it waits for a place.
+    const tile = { ...preview, tile: true };
+    expect(desktopCloseState(4429, "preview_yield", tile)).toEqual({ state: "busy", retry: "later" });
+    expect(desktopCloseState(4429, "too_many_streams", tile)).toMatchObject({ state: "busy", retry: "later" });
+    expect(desktopCloseState(4503, "offline", tile)).toEqual({ state: "offline", retry: "never" });
     expect(desktopCloseState(4409, "", preview)).toEqual({ state: "hidden", retry: "never" });
     expect(desktopCloseState(4503, "offline", preview)).toEqual({ state: "offline", retry: "never" });
     expect(desktopCloseState(4502, "machine_paused", preview)).toEqual({ state: "paused", retry: "never" });
     expect(desktopCloseState(4502, "held", preview)).toEqual({ state: "held", retry: "never" });
     expect(desktopCloseState(4403, "", preview)).toEqual({ state: "forbidden", retry: "never" });
+    // A hidden view's agent on other work: that may be over before the view asks why it closed.
+    expect(desktopCloseState(4403, "not_shown", preview)).toEqual({ state: "connecting", retry: "later" });
     expect(desktopCloseState(1000, "", preview)).toEqual({ state: "ended", retry: "never" });
     expect(desktopCloseState(4410, "", preview)).toEqual({ state: "connecting", retry: "now" });
     for (const code of [1001, 1006, 4408]) {

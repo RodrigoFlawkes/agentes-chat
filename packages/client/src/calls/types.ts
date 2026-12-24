@@ -34,6 +34,10 @@ export interface CallAgentAi {
 export type CallLook = "calm" | "natural" | "expressive";
 export const CALL_LOOKS: readonly CallLook[] = ["calm", "natural", "expressive"];
 
+/** How fast an agent speaks in a call. */
+export type CallPace = "slower" | "normal" | "faster";
+export const CALL_PACES: readonly CallPace[] = ["slower", "normal", "faster"];
+
 /**
  * What someone's device last said about its microphone, camera and shared screen in the call (null: not said yet;
  * absent from a server older than it).
@@ -49,6 +53,11 @@ export interface CallParticipant extends CallMediaState {
   /** A person's user id or an agent's id. */
   id: string;
   state: CallParticipantState;
+  /**
+   * When they first came in, kept as they come back from a drop (null: not yet). Absent from an older server. What the
+   * screens show of it is `call-seat.ts`'s.
+   */
+  joinedAt?: string | null;
   voice: CallVoice | null;
   /**
    * Agents only: its office group. Agents of one group whose rooms are offices sit in one office on camera
@@ -64,6 +73,8 @@ export interface CallParticipant extends CallMediaState {
   controlledBy?: string | null;
   /** Agents only: why its AI can't answer now (null: it can). Absent from an older server. */
   ai?: CallAgentAi | null;
+  /** People only: brought into this direct call without being in its conversation, for everyone in the call to see. */
+  guest?: true;
 }
 
 /** An agent's live file on the call's stage: everyone in the call sees it there, following the agent. */
@@ -79,6 +90,8 @@ export interface CallView {
   kind: CallKind;
   state: CallState;
   startedAt: string;
+  /** Who started it. Null when their account is gone, or for a guest when they aren't in it; absent from an older server. */
+  startedBy?: { kind: CallParticipantKind; id: string } | null;
   endedAt: string | null;
   endReason: string | null;
   participants: CallParticipant[];
@@ -88,6 +101,21 @@ export interface CallView {
   recording?: CallViewRecording | null;
   /** The call is this outside meeting (`CallMeetingCard`): people only watch it. Null, or absent from an older server: none. */
   meetingId?: string | null;
+  /**
+   * I am a guest in it: in this call while it is live, and never in its direct conversation. `channelId` opens nothing
+   * for me, and who isn't in the call now is left out of `participants`.
+   */
+  guest?: true;
+}
+
+/** What `GET …/calls/available` answers. */
+export interface CallsAvailability {
+  available: boolean;
+  recording?: boolean;
+  /** People from outside a direct conversation may be invited into its call. Absent from an older server: no. */
+  guests?: boolean;
+  /** Agents here speak on their own AI in calls. Absent from an older server: no. */
+  ownAi?: boolean;
 }
 
 /** Someone in a live call (`GET …/calls/presence`): `channelId` only for a channel I read or may join, never a DM. */
@@ -224,6 +252,10 @@ export interface CallTranscriptItem {
   lang: string | null;
   /** `cut`: a line cut short by someone talking (`text` is what played); `hand`, `hand_down`: a hand, no words. */
   mark?: "cut" | "hand" | "hand_down" | null;
+  /** In an outside meeting, the name it showed as this was said; absent: nobody could tell who spoke. */
+  name?: string;
+  /** Said by someone there who isn't known to be of the workspace. */
+  outside?: boolean;
 }
 
 export interface CallRecapOwner {
@@ -254,10 +286,14 @@ export interface CallRecapCard {
   words: number;
   /** writing: posted as the call ended, still being summed up; failed: it couldn't be, the transcript stays. */
   state: CallRecapState;
+  /** Why no agent's AI could write it, and whose (`agentId`). While `writing`: it is tried again later. */
+  ai?: CallAgentAi & { agentId: string };
   /** The call's recordings, each its own card in the conversation (absent from a server from before). */
   recordings?: { recordingId: string; messageId: string; artifactId: string | null; durationMs: number | null }[];
   /** Of a meeting held elsewhere, with people from outside. */
   outside?: boolean;
+  /** Its people who aren't of the workspace, by the name it showed (absent from a server from before, or none). */
+  outsiders?: { name: string }[];
 }
 
 export type CallRecapState = "writing" | "posted" | "tasks_made" | "failed";
@@ -301,8 +337,6 @@ export interface CallMeetingCard {
   reason: MeetingReason | null;
   /** What people in the meeting see now: a file, or an agent's screen (`id` is that agent's). */
   shown: { kind: "file" | "screen"; id: string } | null;
-  /** What people there asked aloud that waits for `byUserId`'s yes or no (`decideMeetingAsk`), oldest first. */
-  asks: { id: string; text: string; at: string }[];
   startedAt: string;
   /** When `state` last changed: a wait's clock starts here. */
   stateAt: string;

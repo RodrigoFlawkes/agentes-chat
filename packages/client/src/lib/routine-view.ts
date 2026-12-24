@@ -83,6 +83,7 @@ export const RUN_CODES = [
   "previous_running",
   "previous_waiting",
   "waiting_computer",
+  "waiting_ai",
   "waiting_plan",
   "waiting_budget",
   "superseded",
@@ -145,6 +146,7 @@ export function runOutcome(
 ): Words {
   if (run.status === "waiting") {
     if (run.code === "waiting_computer") return { key: "routines.outcome.waitingComputer", values: {} };
+    if (run.code === "waiting_ai") return { key: "routines.outcome.waitingAi", values: {} };
     if (run.code === "waiting_plan") return { key: "routines.outcome.waitingPlan", values: {} };
     if (run.code === "waiting_budget") return { key: "routines.outcome.waitingBudget", values: {} };
     return { key: run.approvalId ? "routines.outcome.waitingApproval" : "routines.outcome.waiting", values: {} };
@@ -166,6 +168,13 @@ export function runOutcome(
   // A provider's failure by its cause, in the words the conversation uses for it.
   if (run.code.startsWith("provider_") && run.codeParams?.provider)
     return { key: `agentPage.activity.errors.${run.code}`, values: run.codeParams, fallback };
+  // The AI program on the computer the same way: which one, and what it said.
+  if (run.code === "cli_failed" && run.codeParams?.brain && run.codeParams.error)
+    return {
+      key: `agentPage.activity.errors.${run.codeParams.error}`,
+      values: run.codeParams,
+      fallback: `routines.code.${run.code}`,
+    };
   if ((RUN_CODES as readonly string[]).includes(run.code))
     return { key: `routines.code.${run.code}`, values: { ...(run.codeParams ?? {}) }, fallback };
   return { key: fallback, values: {} };
@@ -356,7 +365,8 @@ const PAUSED_REASONS = [
  * The state chip: "Ativa", "Pausada: o agente saiu do canal" (`routines.pausedReason.<reason>`), "Falhando
  * (3 seguidas)", "Esperando o MacBook do Walter desde 09:12", "Esperando alguém", "Rodando". `since` is
  * said by the page (`whenAt`), so it comes in as a word. The computer goes by its name only where that tells
- * it apart (`namesComputer`, from `namesComputers`): else "Esperando o computador desde 09:12".
+ * it apart (`namesComputer`, from `namesComputers`): else "Esperando o computador desde 09:12". A computer that is there
+ * but can't run the agent's AI is not what it waits for: the chip says that instead, as the run's row does.
  */
 export function routineStateWords(
   r: Pick<Routine, "state" | "active" | "pausedReason" | "failuresInRow" | "waitingFor" | "trigger" | "usagePause">,
@@ -367,6 +377,7 @@ export function routineStateWords(
     case "running":
       return { key: "routines.state.running", values: {}, icon: "spinner", tone: "neutral" };
     case "waiting_computer": {
+      if (r.waitingFor?.ai) return { key: "routines.outcome.waitingAi", values: {}, icon: "computer", tone: "waiting" };
       const machine = namesComputer ? r.waitingFor?.machineName : "";
       if (machine)
         return {

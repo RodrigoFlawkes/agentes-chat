@@ -6,6 +6,7 @@ import type {
   AgentToolEvent,
   AgentToolOutputEvent,
   AgentToolProgressEvent,
+  AgentWebEvent,
   ApiClient,
   BlockState,
   BudgetEvent,
@@ -46,6 +47,7 @@ import {
   type BrowserInputEvent,
   type BrowserLiveStatus,
   type BrowserLiveUnavailable,
+  type BrowserRefusal,
   type ConnectionStatus,
   type ConsultsState,
   type CountedPointer,
@@ -188,6 +190,8 @@ export interface LiveMemoryCard {
   agentId: string;
   threadId: string;
   update: MemoryUpdate;
+  /** When it was heard: a list of active runs read before that says nothing about its run. */
+  at: number;
 }
 
 /** A small external store; components subscribe to slices of it (`useLive`). */
@@ -211,16 +215,44 @@ function dropMemoryCards(
   return kept.length === list.length ? memory : { ...memory, [channelId]: kept };
 }
 
+/** The live cards `keep` leaves, in every channel; the same object when nothing was dropped. */
+function keepMemoryCards(
+  memory: LiveState["memory"],
+  keep: (card: LiveMemoryCard, channelId: string) => boolean,
+): LiveState["memory"] {
+  if (Object.entries(memory).every(([id, cards]) => cards.every((c) => keep(c, id)))) return memory;
+  return Object.fromEntries(Object.entries(memory).map(([id, cards]) => [id, cards.filter((c) => keep(c, id))]));
+}
+
+const cardRun = (card: LiveMemoryCard) => card.key.slice(0, card.key.indexOf(":"));
+
+/** The run this event says is over (not one that waits and resumes): its message, if any, holds its cards. */
+function endedRun(event: ChannelEvent): string | null {
+  const { type, runId, status = "" } = event as { type: string; runId?: string; status?: string };
+  const over =
+    type === "run.canceled" ||
+    ((type === "agent.run" || type === "run.finished") && ["done", "failed", "canceled"].includes(status));
+  return over ? (runId ?? null) : null;
+}
+
 // These can arrive in bursts. The store still records every event in order, and the next non-streaming
 // change (an answer, failure, question or approval) flushes the latest state immediately.
 const streamed = new Set<
-  (ChannelEvent | AgentStepEvent | AgentToolEvent | AgentToolOutputEvent | AgentToolProgressEvent)["type"]
+  (
+    | ChannelEvent
+    | AgentStepEvent
+    | AgentToolEvent
+    | AgentToolOutputEvent
+    | AgentToolProgressEvent
+    | AgentWebEvent
+  )["type"]
 >([
   "agent.delta",
   "agent.tool.output",
   "agent.step",
   "agent.tool",
   "agent.tool.progress",
+  "agent.web",
   "user.typing",
   "agent.typing",
 ]);
@@ -280,6 +312,7 @@ export function createStreamsStore(
     get: () => state,
     apply: (event: ChannelEvent) => {
       const typing = applyTypingEvent(state.typing, event, now());
+      const ended = endedRun(event);
       const memory =
         event.type === "memory.updated"
           ? {
@@ -293,12 +326,15 @@ export function createStreamsStore(
                   agentId: event.agentId,
                   threadId: event.threadId,
                   update: event.update,
+                  at: now(),
                 },
               ],
             }
           : event.type === "message.created" && event.message
             ? dropMemoryCards(state.memory, event.channelId, event.message)
-            : state.memory;
+            : ended
+              ? keepMemoryCards(state.memory, (c) => cardRun(c) !== ended)
+              : state.memory;
       const questions =
         event.type === "question.asked" || event.type === "question.answered"
           ? { ...state.questions, [event.question.id]: event.question }
@@ -414,8 +450,14 @@ export function createStreamsStore(
       set({ ...state, streams: markStopping(state.streams, runId, byUserId) }),
     unstopping: (runId: string) => set({ ...state, streams: unmarkStopping(state.streams, runId) }),
     /** The server's active runs for a channel (load, reconnect): stale rows go away. */
-    reconcile: (channelId: string, active: ActiveRun[], askedAt = now()) =>
-      set({ ...state, streams: reconcileRuns(state.streams, channelId, active, now(), askedAt) }),
+    reconcile: (channelId: string, active: ActiveRun[], askedAt = now()) => {
+      const running = new Set(active.map((a) => a.runId));
+      set({
+        ...state,
+        streams: reconcileRuns(state.streams, channelId, active, now(), askedAt),
+        memory: keepMemoryCards(state.memory, (c, id) => id !== channelId || c.at > askedAt || running.has(cardRun(c))),
+      });
+    },
     /** The server's questions still out in a channel (load, reconnect): the "asking…" line. */
     reconcileConsults: (channelId: string, open: OpenConsult[], askedAt = now()) =>
       set({ ...state, consults: reconcileConsults(state.consults, channelId, open, askedAt, now()) }),
@@ -960,6 +1002,8 @@ export function useChannelRealtime(orgId: string, channelId: string, enabled: bo
         );
       }
       if (event.type === "choices.updated") qc.setQueryData(keys.choices(orgId, event.choices.id), event.choices);
+      if (event.type === "coding.session")
+        void qc.invalidateQueries({ queryKey: keys.codingTask(orgId, event.sessionId) });
       if (event.type === "thread.updated") applyThreadEvent(qc, orgId, event);
       // An agent's browser request changed (ADR 0040): its card, the live view, the agent's open request.
       if (event.type === "browser.handoff.updated")
@@ -1173,6 +1217,11 @@ export interface BrowserLiveState {
   status: BrowserLiveStatus | null;
   /** Why nothing is shown now (cleared by the next frame or status). */
   unavailable: { reason: BrowserLiveUnavailable; message?: string } | null;
+  /**
+   * What the computer last said with `unavailable`, kept until a page comes or the person tries again: every watch
+   * that retries gets a status before it is refused again.
+   */
+  refusal: BrowserRefusal | null;
   ended: boolean;
   /** How it ended (cleared with `ended`): Parar says who and when. */
   endedBy: { reason: "stopped" | "closed" | "error"; userId?: string; at?: string } | null;
@@ -1188,6 +1237,7 @@ const EMPTY_LIVE: BrowserLiveState = {
   frame: null,
   status: null,
   unavailable: null,
+  refusal: null,
   ended: false,
   endedBy: null,
   error: null,
@@ -1225,12 +1275,33 @@ export function useBrowserLive(agentId: string, enabled = true, maxFps?: number,
       open: opens.current,
       // An answer means the watch went through: an earlier refusal (too many browsers) no longer holds.
       onFrame: (frame) =>
-        setState((s) => ({ ...s, frame, unavailable: null, ended: false, endedBy: null, error: null })),
+        setState((s) => ({
+          ...s,
+          frame,
+          unavailable: null,
+          refusal: null,
+          ended: false,
+          endedBy: null,
+          error: null,
+        })),
       onStatus: (status) =>
-        setState((s) => ({ ...s, status, unavailable: null, ended: false, endedBy: null, error: null })),
+        setState((s) => ({
+          ...s,
+          status,
+          unavailable: null,
+          // Hidden: a person holds the page, so it opened, and no frame comes here to say so.
+          refusal: status.hidden ? null : s.refusal,
+          ended: false,
+          endedBy: null,
+          error: null,
+        })),
       onPointer: (pointer) => setState((s) => ({ ...s, pointer: nextPointer(s.pointer, pointer) })),
-      onUnavailable: (reason, message) =>
-        setState((s) => ({ ...s, unavailable: { reason, ...(message ? { message } : {}) } })),
+      onUnavailable: (reason, refusal) =>
+        setState((s) => ({
+          ...s,
+          unavailable: { reason, ...(refusal.message ? { message: refusal.message } : {}) },
+          refusal,
+        })),
       onEnded: (reason, _message, by) =>
         setState((s) => ({
           ...s,
@@ -1266,7 +1337,10 @@ export function useBrowserLive(agentId: string, enabled = true, maxFps?: number,
     liveRef.current?.setOpen(open);
   }, [open]);
   const sendInput = useCallback((events: BrowserInputEvent[]) => liveRef.current?.sendInput(events) ?? false, []);
-  const retry = useCallback(() => liveRef.current?.retry(), []);
+  const retry = useCallback(() => {
+    setState((s) => ({ ...s, refusal: null }));
+    liveRef.current?.retry();
+  }, []);
   /** The page's selection the next copy or cut keys sent bring back. */
   const nextCopied = useCallback(() => nextCopy(copies), []);
   return { ...state, sendInput, retry, nextCopied };

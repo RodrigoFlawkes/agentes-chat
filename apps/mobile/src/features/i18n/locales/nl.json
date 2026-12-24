@@ -105,9 +105,12 @@
     "search": "Zoeken",
     "withCount": "{{label}}, {{count}}"
   },
-  "dock": {
-    "goTo": "Ga naar",
-    "goToWaiting": "{{label}}, {{waiting}}"
+  "menu": {
+    "title": "Menu",
+    "close": "Menu sluiten",
+    "more": "Meer",
+    "allWorkspaces": "Alles bekijken",
+    "unreadElsewhere": "Ongelezen in andere werkruimtes"
   },
   "home": {
     "greeting": {
@@ -197,6 +200,7 @@
       "kept": "Je ziet wat al in de app stond."
     },
     "favorites": "Favorieten",
+    "firstWidget": "Voeg je eerste widget toe",
     "recent": "Recent",
     "view": {
       "title": "Gesprekken tonen",
@@ -207,6 +211,7 @@
     },
     "seeAll": "Alle gesprekken bekijken",
     "splitEmpty": "Je gesprekken openen hier.",
+    "draft": "Concept:",
     "wait": {
       "verb": {
         "approval": "heeft je akkoord nodig",
@@ -250,7 +255,20 @@
     "waitIn": "in {{where}}",
     "swipe": {
       "mute": "Dempen",
-      "unmute": "Ontdempen"
+      "unmute": "Ontdempen",
+      "favorite": "Favoriet",
+      "read": "Gelezen",
+      "unread": "Ongelezen",
+      "restore": "Herstel"
+    },
+    "mutedMark": "gedempt",
+    "filter": {
+      "label": "Welke chats je ziet",
+      "all": "Alle",
+      "unread": "Ongelezen",
+      "waiting": "Wacht op jou",
+      "noUnread": "Je bent helemaal bij",
+      "noWaiting": "Niets wacht op jou"
     },
     "first": {
       "title": "Begin met je eerste agent",
@@ -364,16 +382,12 @@
     "headerAgent": "{{who}}. Open het profiel",
     "headerChannel": "{{who}}. Opties",
     "headerMembers": "{{who}}. Bekijk wie er is",
-    "inPortrait": "Op de groepsafbeelding",
-    "otherParticipants": "Andere deelnemers ({{count}})",
-    "seeParticipants": "Alle deelnemers bekijken ({{count}})",
     "switchHint": "Ingedrukt houden om van gesprek te wisselen",
     "switchTitle": "Van gesprek wisselen",
     "switchSearch": "Gesprekken zoeken",
     "switchAgents": "Agents",
     "switchChannels": "Kanalen",
     "switchPeople": "Mensen",
-    "switchNone": "Geen gesprek met die naam.",
     "switchWorking": "aan het werk",
     "join": "Lid worden van het kanaal",
     "sending": "Versturen…",
@@ -1002,7 +1016,8 @@
       "computer_back_one": "Een computer is terug",
       "computer_back_other": "Een computer is terug",
       "app_created_one": "Een AI-app heeft dingen voor je aangemaakt",
-      "app_created_other": "AI-apps hebben dingen voor je aangemaakt"
+      "app_created_other": "AI-apps hebben dingen voor je aangemaakt",
+      "unknown": "Werk de app bij om deze melding te zien"
     },
     "markRead": "Markeren als gelezen",
     "markUnread": "Markeren als ongelezen",
@@ -1027,7 +1042,6 @@
     "filter": {
       "all": "Alles"
     },
-    "nothing": "Niets gevonden voor “{{q}}”.",
     "filters": "Filters",
     "filterWord": {
       "from": "Van",
@@ -1064,6 +1078,7 @@
     "placeholder": "Zoeken in instellingen",
     "workspace": "Workspace-instellingen",
     "words": {
+      "email": "adres, domein, postvak, inbox, mail",
       "status": "afwezig, bezet, aanwezigheid, online",
       "account": "naam, foto, e-mail, tijdzone, wachtwoord, gebruikersnaam",
       "deleteAccount": "verwijderen, wissen, account sluiten",
@@ -1107,6 +1122,7 @@
     "top": "Bovenaan",
     "field": "Veld voor {{name}}",
     "fieldHint": "Om met {{name}} te praten onder de titel",
+    "favoritesHint": "Op een strook met gezichten in plaats van boven aan de lijst",
     "parts": "Wat er staat",
     "reset": "Terug naar standaard",
     "move": "{{name}} verplaatsen",
@@ -1234,8 +1250,7 @@
       "search": "Zoek een stad of zone",
       "useOrg": "De tijdzone van de werkruimte gebruiken",
       "suggested": "Voorgesteld",
-      "all": "Alle",
-      "none": "Geen tijdzone met die naam"
+      "all": "Alle"
     }
   },
   "delete": {
@@ -1324,7 +1339,6 @@
     "viewList": "Lijst",
     "viewBoard": "Bord",
     "search": "Taken zoeken",
-    "noMatch": "Geen taak met die naam.",
     "list": {
       "mine": "Voor jou",
       "in_progress": "Bezig",
@@ -1445,7 +1459,6 @@
     "all": "Alles",
     "recent": "Net geleerd",
     "mostUsed": "Meest gebruikt",
-    "noMatch": "Geen herinnering daarmee.",
     "gone": "Deze herinnering bestaat niet meer.",
     "of": "Herinnering van {{name}}",
     "uses_one": "{{count}} keer gebruikt",
@@ -1514,30 +1527,32 @@
   },
   "calendar": {
     "proposalBy": "Voorstel van {{name}}",
+    "withNames": "Met {{names}}",
     "confirm": "Bevestigen",
-    "due": "deadline",
+    "tomorrow": "Morgen",
+    "earlier": "Eerder vandaag",
+    "line": "{{what}}, {{more}}",
+    "event": "Afspraak",
+    "call": "Gesprek",
+    "callIn": "Gesprek in {{place}}",
+    "callWith": "Gesprek met {{name}}",
+    "taskDue": "Deadline van taak",
     "allDay": "hele dag",
-    "until": "tot {{time}}",
+    "areIn_one": "{{names}} doet mee",
+    "areIn_other": "{{names}} doen mee",
+    "lodiJoins": "{{name}} doet mee",
+    "callInChannel": "Gesprek in een kanaal",
     "nothingThatDay": "Niets gepland.",
-    "after": "Daarna",
-    "showWeek": "Alleen de week tonen",
-    "showMonth": "De maand tonen",
-    "day": "Dag",
-    "time": "Tijd",
     "repeats": "Herhaalt",
     "going": "Ga je?",
-    "participantsCount": "Deelnemers · {{count}}",
     "timeRange": "{{from}} tot {{to}}",
     "dayRange": "{{from}} t/m {{to}}",
     "noAnswer": "Nog geen antwoord",
-    "agentPrepares": "Maakt een samenvatting voordat het begint",
     "task": "Taak",
     "conversation": "Gesprek",
-    "deleteEvent": "Afspraak verwijderen",
     "deleteAsk": "Deze afspraak verwijderen?",
     "starts": "Begint",
     "ends": "Eindigt",
-    "noRepeat": "Herhaalt niet",
     "addPeople": "Persoon of agent toevoegen"
   },
   "coding": {
@@ -1599,6 +1614,16 @@
       "approval": "wacht op jou",
       "question": "wacht op je antwoord",
       "mission": "wacht tot je het nakijkt"
+    },
+    "waitLead": {
+      "approval": "Wacht op je akkoord:",
+      "question": "Vraagt:",
+      "mission": "Wacht op je controle:"
+    },
+    "waitLeadBy": {
+      "approval": "{{name}} wacht op je akkoord:",
+      "question": "{{name}} vraagt:",
+      "mission": "{{name}} wacht op je controle:"
     },
     "doingLabel": "aan het werk: {{what}}",
     "first": {
@@ -2153,8 +2178,6 @@
     "search": "Zoek of plak een adres",
     "connected": "Verbonden",
     "seeAll": "Alles bekijken",
-    "noResults": "Geen app met die naam. Probeer het adres.",
-    "soon": "Binnenkort",
     "adminsOnly": "Alleen een beheerder van {{org}} koppelt apps. Vraag het een van hen.",
     "adminsOnlyPersonal": "Alleen wie deze werkruimte beheert, koppelt apps. Vraag het aan die persoon.",
     "asks": "{{text}} · vraagt om je goedkeuring",
@@ -2196,7 +2219,6 @@
       "canTitle": "Wat agents ermee doen",
       "address": "Adres"
     },
-    "fromAgent": "Een app koppelen",
     "githubApp": {
       "createInBrowser": "Maken in de browser"
     },
@@ -2407,7 +2429,6 @@
     "down": "{{name}} omlaag",
     "orderChanged": "De rollen zijn veranderd terwijl je ze verplaatste. Laad opnieuw en probeer het nog eens.",
     "none": "Nog geen rollen. Maak er een om sommige mensen meer te geven.",
-    "noMatch": "Geen rol komt overeen met “{{q}}”.",
     "tooMany": "Deze werkruimte heeft al 100 rollen. Verwijder er een om een nieuwe te maken.",
     "loadFailed": "De rollen konden niet worden geladen. {{cause}}",
     "nobody": "Niemand",
@@ -2453,7 +2474,6 @@
     "everyoneCan": "Iedereen mag het",
     "only": "Alleen {{names}}",
     "notHeld": "Je hebt dit recht niet.",
-    "noPermissionMatch": "Geen recht komt overeen met “{{q}}”.",
     "advanced": "Geavanceerd",
     "peopleOnly": "Rollen gelden voor mensen. Elke agent heeft eigen rechten, op zijn pagina.",
     "nowAbove": "Deze rol staat nu boven de jouwe. Alleen iemand hoger kan hem wijzigen.",
@@ -2510,7 +2530,6 @@
       "openAllText": "De hele geschiedenis komt open voor de werkruimte.",
       "admin": "Met Beheerder ziet wie {{name}} heeft alle kanalen.",
       "onlyGeneral": "Er is voorlopig alleen #general.",
-      "noMatch": "Geen kanaal komt overeen met “{{q}}”.",
       "ungrouped": "Kanalen",
       "whoSees": "Wie ziet",
       "invited": "Alleen wie wordt toegevoegd",
@@ -2549,7 +2568,6 @@
   "vault": {
     "newItem": "Nieuw item",
     "search": "Zoeken in de Vault",
-    "noResults": "Niets komt overeen met “{{q}}”.",
     "missing": "Ontbreekt",
     "usedAt": "gebruikt {{when}}",
     "neverUsed": "nog niet gebruikt",
@@ -2833,7 +2851,6 @@
     },
     "agentPick": {
       "search": "Agents zoeken",
-      "noMatch": "Geen agent met die naam of rol.",
       "note": "Elke agent leest alleen de apps waar hij toegang toe heeft.",
       "reads": "Leest {{apps}}",
       "noApps": "Geen gekoppelde apps"
@@ -2979,7 +2996,7 @@
       "text": "Koppel een app en stel hier de toegang van elke agent in.",
       "viewerTitle": "De toegang van elke agent verschijnt hier",
       "viewerText": "Wie de apps beheert, koppelt de eerste.",
-      "action": "Een app koppelen"
+      "action": "App toevoegen"
     },
     "board": {
       "title": "Zie wat telt op één dashboard",
@@ -3365,7 +3382,6 @@
       "thinking": "Denkt na",
       "working": "Aan het werk",
       "ringing": "Gaat over",
-      "joining": "{{name}} doet zo mee",
       "sharing": "Deelt het scherm"
     },
     "watchScreen": "Scherm van {{name}} bekijken",

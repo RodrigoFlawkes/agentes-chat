@@ -11,7 +11,8 @@ import { STORAGE_KEYS, storage } from "./storage";
  */
 export type MenuEntry =
   | { kind: "item"; id: string; label: string; icon?: IconName; danger?: boolean; disabled?: boolean; run: () => void }
-  | { kind: "header"; label: string }
+  /** `plain`: a line about what the menu is of, under its name, as it is written. */
+  | { kind: "header"; label: string; plain?: boolean }
   | { kind: "separator" }
   | {
       kind: "reactions";
@@ -234,11 +235,17 @@ export async function copyText(text: string, done: () => void, failed?: () => vo
 export async function asPng(blob: Blob): Promise<Blob> {
   if (blob.type === "image/png") return blob;
   const bitmap = await createImageBitmap(blob);
-  const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  const png = drawnPng(bitmap, bitmap.width, bitmap.height);
   bitmap.close();
+  return png;
+}
+
+/** A picture already decoded, on screen or not, as PNG in its own size. */
+export function drawnPng(picture: CanvasImageSource, w: number, h: number): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d")?.drawImage(picture, 0, 0, w, h);
   return new Promise((resolve, reject) =>
     canvas.toBlob((png) => (png ? resolve(png) : reject(new Error("png"))), "image/png"),
   );

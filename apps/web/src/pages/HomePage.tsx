@@ -31,10 +31,10 @@ import { zoneOf } from "@agenteschat/client/lib/routines";
 import { dayPart } from "@agenteschat/client/lib/welcome";
 import { WORKING_POLL_MS, type WorkItem, workByAgent, workingNow } from "@agenteschat/client/lib/working";
 import { modeKey } from "@agenteschat/client/lib/workspace-mode";
-import { Button, Composer, EmptyState, Icon, PageHeader, Select } from "@agenteschat/ui";
+import { Button, Composer, Icon, PageHeader, Select } from "@agenteschat/ui";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ActorAvatar, AgentAvatar } from "@/components/AgentAvatar";
 import { useActors } from "@/components/actors";
 import { useFirstRun } from "@/components/FirstRun";
@@ -51,7 +51,7 @@ import { useDirectory } from "@/hooks/useDirectory";
 import { useNow } from "@/hooks/useNow";
 import { agentLine, useAgentPresence } from "@/hooks/usePresence";
 import { TYPED_VALUES } from "@/i18n";
-import { lookOf } from "@/lib/look";
+import { Trans } from "@/i18n/Trans";
 import { usePageTitle } from "@/lib/page-title";
 import { RECENT_ICON } from "@/lib/recents";
 import { STORAGE_KEYS, storage, storedStrings } from "@/lib/storage";
@@ -97,7 +97,6 @@ export function HomePage() {
   const active = useMissionList(org.id, { status: "active" });
   const routines = useRoutines(org.id);
   const dms = useDms(org.id);
-  const composer = useRef<HTMLTextAreaElement>(null);
 
   const listed = (id: string) => listsAgent(org, dir.agentById.get(id));
   const waiting = homeWaiting(allItems(waitingList.data), now);
@@ -129,10 +128,10 @@ export function HomePage() {
   const showSteps = firstRun.ready && firstRun.state === "open";
   const loaded = waitingList.isSuccess && inbox.isSuccess && missionList.isSuccess && !runs.isLoading;
   const canAsk = askable.length > 0 && !org.deletion;
-  const waitingAgent = lodi ?? askable[0] ?? dir.agents[0];
-  const availableAgent = askable.find((agent) => agent.id !== waitingAgent?.id) ?? askable[0] ?? lodi;
   const waitingError = waitingList.error ?? inbox.error ?? missionList.error;
   const workingError = runs.error ?? active.error;
+  const waitingPending = waitingList.isPending || inbox.isPending || missionList.isPending;
+  const workingPending = runs.isLoading || active.isPending || dir.loading;
 
   const summary =
     waitingCount === 0 && working.length === 0
@@ -175,7 +174,7 @@ export function HomePage() {
       />
 
       {/* Being deleted, the workspace takes no message: the line on top says why. */}
-      {canAsk && <AskAgent agents={askable} composer={composer} />}
+      {canAsk && <AskAgent agents={askable} />}
 
       {/* One title on the page, the greeting: what I left, the mural and what comes next are cards under it. */}
       <div className="home-cards">
@@ -218,26 +217,12 @@ export function HomePage() {
                     if (missionList.error) void missionList.refetch();
                   }}
                 />
-              ) : waitingList.isPending || inbox.isPending || missionList.isPending ? (
+              ) : waitingPending ? (
                 <LoadingList count={2} />
               ) : (
-                <EmptyState
-                  size="panel"
-                  agent={lookOf(waitingAgent) ?? true}
-                  mood="deal"
-                  title={t("home.calm.title")}
-                  actions={
-                    <Button size="sm" asChild>
-                      <Link to="/org/$orgId/notifications" params={{ orgId: org.id }}>
-                        <Icon name="inbox" size={16} />
-                        {t("notifications.title")}
-                      </Link>
-                    </Button>
-                  }
-                >
-                  {t("home.waiting.hint")}
-                </EmptyState>
+                <p className="home-quiet">{t("home.calm.title")}</p>
               ),
+            quiet: waitingCount === 0 && !waitingError && !waitingPending,
             horizon: waitingCount > 0,
           }}
           working={{
@@ -264,25 +249,12 @@ export function HomePage() {
                     if (active.error) void active.refetch();
                   }}
                 />
-              ) : runs.isLoading || active.isPending || dir.loading ? (
+              ) : workingPending ? (
                 <LoadingList count={2} />
               ) : (
-                <EmptyState
-                  size="panel"
-                  agent={lookOf(availableAgent) ?? true}
-                  mood="wave"
-                  title={t("taskManager.empty.title")}
-                  actions={
-                    canAsk && (
-                      <Button size="sm" variant="agent" onClick={() => composer.current?.focus()}>
-                        {t("home.ask.title")}
-                      </Button>
-                    )
-                  }
-                >
-                  {t("taskManager.empty.body")}
-                </EmptyState>
+                <p className="home-quiet">{t("taskManager.empty.title")}</p>
               ),
+            quiet: working.length === 0 && !workingError && !workingPending,
             horizon: working.length > 0,
           }}
         />
@@ -308,7 +280,7 @@ export function HomePage() {
 }
 
 /** "Peça a um agente": the message goes to the agent's DM, which opens with it sent. */
-function AskAgent({ agents, composer }: { agents: Agent[]; composer: RefObject<HTMLTextAreaElement | null> }) {
+function AskAgent({ agents }: { agents: Agent[] }) {
   const { t } = useTranslation();
   const { org } = useOrg();
   const navigate = useNavigate();
@@ -326,7 +298,6 @@ function AskAgent({ agents, composer }: { agents: Agent[]; composer: RefObject<H
         label={t("home.ask.label", g)}
         placeholder={t("home.ask.placeholder", g)}
         sendLabel={t("home.ask.send")}
-        textareaRef={composer}
         sendBlocked={ask.isPending}
         onSend={(body) =>
           ask.mutate(

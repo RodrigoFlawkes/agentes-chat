@@ -2,10 +2,12 @@ import { isWorkAreaAnswer, WORK_AREA_ANSWERS } from "@agenteschat/client/lib/wor
 import { eq, schema } from "@agenteschat/db";
 import {
   liveProcesses,
+  OPERATOR_AGENT_MAIL_DAYS,
   operatorListOrgs,
   operatorOrg,
   operatorUser,
   PROCESS_LIVE_MS,
+  RUN_CLAIM_LATE_MS,
   RUN_CLAIM_WINDOW_MS,
   removeOrgLogo,
   runClaimWaits,
@@ -159,6 +161,12 @@ const Vitals = z
         windowSeconds: z.number().int(),
         runs: z.number().int().openapi({ description: "Runs claimed in the window plus runs still waiting." }),
         queued: z.number().int().openapi({ description: "Runs still waiting for a worker." }),
+        queuedLate: z
+          .number()
+          .int()
+          .openapi({
+            description: `Of \`queued\`: those waiting over ${RUN_CLAIM_LATE_MS / 1000} seconds. At a busy hour many runs claimed at once keep \`p95Ms\` low while these wait.`,
+          }),
         p50Ms: ms("Of `runs`: how long each waited from its creation to its claim, or until now if still waiting."),
         p95Ms: ms("The same, 95th percentile. Null: no run."),
         oldestQueuedMs: ms("How long the run waiting longest has waited. Null: none waits."),
@@ -263,6 +271,39 @@ const Org = z
       })
       .nullable()
       .openapi({ description: "The operator's deletion hold (`PUT /orgs/{orgId}/deletion-hold`); null when none." }),
+    agentMail: z
+      .object({
+        addresses: z
+          .object({ on: z.number().int(), off: z.number().int(), creating: z.number().int(), failed: z.number().int() })
+          .openapi({ description: "Its agents' own addresses, by state." }),
+        emails: z
+          .object({
+            received: z.number().int(),
+            held: z.number().int().openapi({ description: "Of `received`: set aside unread, as spam or unsafe." }),
+            sent: z.number().int(),
+            sent2Days: z.number().int().openapi({ description: "Of `sent`: in the last 2 days." }),
+            bounced: z.number().int().openapi({ description: "Of `sent`." }),
+            complained: z.number().int().openapi({ description: "Of `sent`: reported as spam." }),
+          })
+          .openapi({ description: `In the last ${OPERATOR_AGENT_MAIL_DAYS} days.` }),
+        health: z
+          .object({
+            status: z.enum(["ok", "warning", "paused"]),
+            metric: z.enum(["bounce", "complaint"]).nullable(),
+            rate: z.number(),
+            limit: z.number(),
+            sent: z.number().int(),
+            resumesAt: z.string().nullable(),
+          })
+          .openapi({
+            description:
+              "By its bounces and spam reports, as shares (0.05 is 5%) of the `sent` emails they are counted over. `paused`: its agents send nothing until `resumesAt`. `metric` null while `ok`.",
+          }),
+      })
+      .nullable()
+      .openapi({
+        description: "Its agents' own email (ADR 0333), in counts: no address. Null where agents have none.",
+      }),
   })
   .openapi("OperatorOrg");
 

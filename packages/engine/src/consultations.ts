@@ -23,7 +23,9 @@ import { agentsOnlyIn, waitSinceIn } from "./agent-work";
 import { currentHandles } from "./agents";
 import { planOnlyOwnerNameSql } from "./ai-accounts/reply";
 import { type AiStatusDeps, agentAiState } from "./ai-status";
+import { decidesAgentApprovals } from "./approval-rules";
 import {
+  agentOwnerIds,
   canTalkTo,
   isPrivateAgent,
   knowsPrivateAgent,
@@ -34,11 +36,12 @@ import {
 } from "./audience";
 import {
   authorityOfRun,
+  mailFed,
   messagePrincipal,
+  runAuthority,
   runAuthorityById,
   runChain,
   runPrincipal,
-  steeredByOf,
 } from "./authority";
 import { routineBriefOfRun } from "./background";
 import { BRAIN_PLAN_NAMES, isComputerBrain } from "./brains/types";
@@ -48,9 +51,10 @@ import { isConfidential, isConfidentialRun, threadIsConfidential } from "./confi
 import { getChannelCached } from "./context";
 import { deliverNotice, publishDelivery } from "./delivery";
 import { INBOX_JOB, startOrJoinRun } from "./dispatch";
-import { isAgentOnlyDm, openAgentDm, personAgentDmKey } from "./dms";
+import { isAgentOnlyDm, openAgentDm, openPersonAgentDm, personAgentDmKey } from "./dms";
 import { publishChannelEvent, publishMessageCreated } from "./events";
-import { cutText } from "./format";
+import { cutMarked, cutText } from "./format";
+import { adminIds } from "./gateway";
 import { JevOffError } from "./jev-key";
 import type { Judge } from "./judge";
 import { machineOnline } from "./machines";
@@ -61,7 +65,7 @@ import { notifyAgentUnreached } from "./notification-producers";
 import { runReadOutsideById } from "./outside";
 import { isPlatformCapError } from "./platform-cap";
 import { actingRoutineOfCall, personBehindCall, routineCreatorOf } from "./requester";
-import { isRoutineRoomKey } from "./routine-brief";
+import { isHiddenRoomKey, isMailRoomKey } from "./routine-brief";
 import { personQuestionOf } from "./run-hold";
 import { stoppedToSend } from "./run-inbox";
 import { deliverNoticeToRun, resumeRunWithResult } from "./run-resume";
@@ -1025,7 +1029,7 @@ async function sameRequestRun(db: Database, ctx: ToolContext, targetAgentId: str
     };
   const where =
     reply.threadId === replyThreadOf(ctx) ? "here" : reply.threadId ? "in another thread" : "in the main timeline";
-  const words = reply.body ? answerText(cutText(reply.body, 4000), run.handle, reply.meta.readOutside === true) : "";
+  const words = reply.body ? answerText(cutMarked(reply.body, 4000), run.handle, reply.meta.readOutside === true) : "";
   return {
     content: `@${run.handle} already answered this person's request ${where} (${messageLink(ctx.orgId, reply)})${words ? `:\n\n${words}` : "."}\n\nDon't ask it again. Answer the person directly here and link that message if you use it.`,
     data,
@@ -1154,13 +1158,13 @@ async function handleOf(db: Executor, orgId: string, agentId: string) {
 
 type Deps = { db: Database; pubsub?: PubSub; judge?: Judge | null };
 
-/** Whether a run works in a private DM between agents (it answers another agent there); a routine's room isn't one. */
+/** Whether a run works in a private DM between agents (it answers another agent there); a hidden room isn't one. */
 async function inAgentsDm(db: Executor, run: Pick<AgentRun, "orgId" | "channelId">) {
   const [channel] = await db
     .select({ kind: channels.kind, dmKey: channels.dmKey })
     .from(channels)
     .where(and(eq(channels.orgId, run.orgId), eq(channels.id, run.channelId)));
-  return Boolean(channel && isAgentOnlyDm(channel) && !isRoutineRoomKey(channel.dmKey));
+  return Boolean(channel && isAgentOnlyDm(channel) && !isHiddenRoomKey(channel.dmKey));
 }
 
 /** Whether something this run asked or handed off is still out. */
@@ -1485,10 +1489,11 @@ async function handBack(tx: Executor, asker: AgentRun, closed: AgentConsultation
         ? closed.answer
         : `couldn't: ${closed.status === "expired" ? "it never got to it" : (closed.answer ?? "its run failed")}`,
     );
+    const joined = sql`concat_ws(${"\n\n"}::text, ${agentConsultations.answer}, ${line}::text)`;
     await tx
       .update(agentConsultations)
       .set({
-        answer: sql`left(concat_ws(${"\n\n"}::text, ${agentConsultations.answer}, ${line}::text), ${ANSWER_MAX}::int)`,
+        answer: sql`case when length(${joined}) > ${ANSWER_MAX}::int then left(${joined}, ${ANSWER_MAX - 1}::int) || '…' else ${joined} end`,
       })
       .where(
         and(
@@ -1556,7 +1561,7 @@ async function goOnBetween(deps: Deps, asker: AgentRun) {
         note: cutText(row.question, 1500),
         result:
           row.status === "answered" && row.answer
-            ? answerText(cutText(row.answer, 4000), handle, await answerReadOutside(deps.db, row))
+            ? answerText(cutMarked(row.answer, 4000), handle, await answerReadOutside(deps.db, row))
             : `(it couldn't: ${row.status === "expired" ? "it never got to it" : (row.answer ?? "its run failed")})`,
       };
     }),
@@ -1794,7 +1799,7 @@ async function settleOwed(
         deps,
         row,
         "failed",
-        cutText([why, row.answer].filter(Boolean).join("\n\n"), ANSWER_MAX),
+        cutMarked([why, row.answer].filter(Boolean).join("\n\n"), ANSWER_MAX),
         { owedBy: run.id, reason },
       );
       if (c) closed.push(c);
@@ -1806,7 +1811,7 @@ async function settleOwed(
   // Read again: what came back meanwhile joined them.
   const { rows, reply } = await owed();
   for (const row of rows) {
-    const text = cutText([reply, row.answer].filter(Boolean).join("\n\n"), ANSWER_MAX) || null;
+    const text = cutMarked([reply, row.answer].filter(Boolean).join("\n\n"), ANSWER_MAX) || null;
     if (!text) {
       // A hand-off too: its sender waits on what came of it, so it hears there was nothing (a heads-up never gets here).
       const c = await closeConsultation(deps, row, "failed", "no reply", { owedBy: run.id, reason: "no_reply" });
@@ -2195,6 +2200,24 @@ export const answersHandOffs = (channel: { kind: string; dmKey: string | null })
   isAgentOnlyDm(channel) || channel.kind === "task";
 
 /**
+ * Whether another agent waits on what a run does and decides what comes next if it is cut off. A task's conversation
+ * is people's too: a run a person started there answers nobody else, so Continuar is theirs to press.
+ */
+export async function answersAnotherAgent(
+  db: Executor,
+  run: { id: string; orgId: string },
+  channel: { kind: string; dmKey: string | null },
+) {
+  if (channel.kind !== "task") return answersHandOffs(channel);
+  const [handed] = await db
+    .select({ id: agentConsultations.id })
+    .from(agentConsultations)
+    .where(and(eq(agentConsultations.orgId, run.orgId), eq(agentConsultations.targetRunId, run.id)))
+    .limit(1);
+  return Boolean(handed);
+}
+
+/**
  * A run in an agents' DM ended or paused (ADR 0034, ADR 0095). Ended, what it owes closes (`settleOwed`) and each
  * asker hears it (`closeConsultation`); a note sent before notes were rows comes back as before (`noteReply`).
  * Waiting on a person, it keeps them open and holds up no other hand-off (`reportHandOffs`).
@@ -2298,7 +2321,7 @@ async function noteReply(
   const delivered = await deps.db.transaction((tx) =>
     deliverNoticeToRun(tx, sender, {
       kind: "agent_note",
-      text: cutText(reply, 16_000),
+      text: cutMarked(reply, 16_000),
       from: `@${handle}`,
       refs: { runId: run.id },
     }),
@@ -2588,21 +2611,16 @@ export async function consultationsIn(db: Executor, orgId: string, channelId: st
         .select({
           id: messages.id,
           authorType: messages.authorType,
+          authorUserId: messages.authorUserId,
           agentRunId: messages.agentRunId,
           meta: messages.meta,
+          origin: messages.origin,
+          channelId: messages.channelId,
+          threadId: messages.threadId,
         })
         .from(messages)
         .where(and(eq(messages.orgId, orgId), inArray(messages.id, triggerIds)));
       const triggerOf = new Map(triggerRows.map((m) => [m.id, m]));
-      const askerAuthorities = new Map<string, ReturnType<typeof runAuthorityById>>();
-      const askerAuthorityOf = (runId: string) => {
-        let p = askerAuthorities.get(runId);
-        if (!p) {
-          p = runAuthorityById(db, orgId, runId);
-          askerAuthorities.set(runId, p);
-        }
-        return p;
-      };
       const speakers = new Map<string, ReturnType<typeof speakerFor>>();
       const speakerOf = (person: string) => {
         let p = speakers.get(person);
@@ -2612,27 +2630,28 @@ export async function consultationsIn(db: Executor, orgId: string, channelId: st
         }
         return p;
       };
-      await Promise.all(
-        restricted.map(async ({ id, orgId: runOrgId, triggerMessageId, background, state, agent }) => {
-          const trigger = triggerOf.get(triggerMessageId);
-          const meta = trigger?.meta as Record<string, unknown> | undefined;
-          // Most consultations in a conversation share a handful of asker runs: reuse each asker's resolved authority
-          // when the target wasn't steered or triggered by a routine/notice/return.
-          const authority =
-            !background &&
-            state !== null &&
-            !steeredByOf(state) &&
-            trigger?.authorType === "agent" &&
-            trigger.agentRunId &&
-            !meta?.returnsTo &&
-            !meta?.notice &&
-            !meta?.routine
-              ? await askerAuthorityOf(trigger.agentRunId)
-              : await authorityOfRun(db, { id, orgId: runOrgId, triggerMessageId, background });
-          const person = authority.kind === "person" ? authority.personId : routineCreatorOf(authority);
-          if (person && !canTalkTo(agent, person, await speakerOf(person))) hidden.add(id);
-        }),
-      );
+      const check = async ({ agent, ...run }: (typeof restricted)[number]) => {
+        // With its state copy and its trigger already read, `runAuthority` starts from them; who a run works for is
+        // still its rule alone.
+        const authority =
+          run.state === null
+            ? await authorityOfRun(db, run)
+            : await runAuthority(db, run, triggerOf.get(run.triggerMessageId));
+        const person = authority.kind === "person" ? authority.personId : routineCreatorOf(authority);
+        if (person && !canTalkTo(agent, person, await speakerOf(person))) hidden.add(run.id);
+      };
+      // A handful of runs asked most of them, and the message each one's chain roots in is kept once read
+      // (`messageRoots`): one consultation of each asker first, then the rest, which don't walk it again.
+      const askers = new Set<string>();
+      const [first, rest] = [[] as typeof restricted, [] as typeof restricted];
+      for (const target of restricted) {
+        const asker = triggerOf.get(target.triggerMessageId)?.agentRunId;
+        if (asker && askers.has(asker)) rest.push(target);
+        else first.push(target);
+        if (asker) askers.add(asker);
+      }
+      await Promise.all(first.map(check));
+      await Promise.all(rest.map(check));
     }
   }
   return rows.map((r) => {
@@ -3486,10 +3505,38 @@ export async function answersAgentsOnly(db: Executor, orgId: string, runId: stri
 const keptFromPeople = async (db: Executor, c: Pick<AgentConsultationRow, "orgId" | "targetRunId">) =>
   !!c.targetRunId && (await answersAgentsOnly(db, c.orgId, c.targetRunId));
 
-/** Where a consulted run's cards go: the thread of whoever asked, or null for its main timeline. */
-export async function consultationCardThread(db: Executor, orgId: string, runId: string, fallback: string) {
+/**
+ * Where a run's card for a person is placed: `consultationOrigin`, except out of an email's room, which no person
+ * opens. From there (the run's own room, or that of the run that asked it) it goes to the main timeline of the DM
+ * between the run's own agent and who decides for it: the member who wrote, when they do, else its owner, else an
+ * administrator. `apart`: such a card is a conversation of its own, under its own message. Null: it goes where the run
+ * replies. `channelId`: the run's own. It may open that DM, so only what places a card calls it.
+ */
+export async function cardOrigin(
+  db: Executor,
+  orgId: string,
+  runId: string,
+  channelId: string,
+): Promise<{ channelId: string; threadRootId: string; threadId: string | null; apart?: true } | null> {
   const origin = await consultationOrigin(db, orgId, runId);
-  return origin ? origin.threadId : fallback;
+  const place = await getChannelCached(db as Database, orgId, origin?.channelId ?? channelId);
+  if (!isMailRoomKey(place?.dmKey)) return origin;
+  const [run] = await db
+    .select({ threadRootId: agentRuns.threadRootId, agent: agents })
+    .from(agentRuns)
+    .innerJoin(agents, eq(agents.id, agentRuns.agentId))
+    .where(and(eq(agentRuns.orgId, orgId), eq(agentRuns.id, runId)));
+  if (!run) return origin;
+  const authority = await runAuthorityById(db, orgId, runId);
+  const writer = mailFed(authority) ? authority.memberId : undefined;
+  // In a fixed order: every card of a run goes to the same person.
+  const [person] =
+    writer && (await decidesAgentApprovals(db, orgId, writer, run.agent))
+      ? [writer]
+      : [...(await agentOwnerIds(db, orgId, run.agent)).sort(), ...(await adminIds(db as Database, orgId)).sort()];
+  if (!person) return origin;
+  const dm = await openPersonAgentDm(db, orgId, person, run.agent.id);
+  return { channelId: dm.id, threadRootId: run.threadRootId, threadId: null, apart: true };
 }
 
 /** What a tool says when its card would land where no person reads it. */
@@ -3590,8 +3637,8 @@ export interface HandedFor {
 }
 
 /**
- * The agent's DMs with other agents (no person, not a routine's room), as a subquery of channel ids; with `tasks`, the
- * tasks' conversations it is in too, where the right hand hands it tasks (`askAgentToImplement`).
+ * The agent's DMs with other agents (no person, not a routine's or an email's room), as a subquery of channel ids; with
+ * `tasks`, the tasks' conversations it is in too, where the right hand hands it tasks (`askAgentToImplement`).
  */
 export const agentsDmsOf = (db: Executor, agentId: string, options: { tasks?: boolean } = {}) =>
   db
@@ -3601,7 +3648,7 @@ export const agentsDmsOf = (db: Executor, agentId: string, options: { tasks?: bo
     .where(
       and(
         eq(channelMembers.agentId, agentId),
-        sql`((${agentsOnlyIn("channels")} and ${channels.dmKey} not like 'routine|%')${
+        sql`((${agentsOnlyIn("channels")} and ${channels.dmKey} not like 'routine|%' and ${channels.dmKey} not like 'mail|%')${
           options.tasks ? sql` or ${channels.kind} = 'task'` : sql``
         })`,
       ),

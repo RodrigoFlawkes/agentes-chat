@@ -12,7 +12,7 @@ import {
   sheetLocale,
 } from "@agenteschat/live";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { type FakeState, fakeLiveOf, seedDm } from "../../test/fake-api";
 import { type FakeRoom, fakeMediaRooms, fakeVoiceCalls } from "../../test/fakes/calls";
 import { ADA_ID, ATLAS_ID, ENG_ID, GENERAL_ID, goTo, NOW, ORG_ID, screen, serverSays } from "../app";
@@ -117,12 +117,24 @@ export const VoiceChannelEmpty: StoryObj = screen(ENG, {
   },
 });
 
+/** Presses a control of the call's bar: its own button, or its line in the ⋯ of a bar too narrow to show it. */
+async function barPress(name: string) {
+  const bar = within(await onPage(".call-page .ac-call-controls"));
+  const button = bar.queryByRole("button", { name });
+  if (button) return userEvent.click(button);
+  const more = bar.getByRole("button", { name: "More options" });
+  await waitFor(() => expect(more).toBeEnabled(), { timeout: 5000 });
+  await userEvent.click(more);
+  const menu = within(await within(document.body).findByRole("menu", {}, { timeout: 5000 }));
+  await userEvent.click(menu.queryByRole("menuitemcheckbox", { name }) ?? menu.getByRole("menuitem", { name }));
+}
+
 /** In the call: every tile, Ada speaking with captions (turned on: they start off), Atlas thinking. */
 export const Stage: StoryObj = screen(ENG, {
   state: standup(speaking),
   play: async () => {
     await press("Join");
-    await press("Captions");
+    await barPress("Captions");
   },
 });
 
@@ -336,7 +348,7 @@ export const CaptionsLong: StoryObj = screen(ENG, {
   }),
   play: async () => {
     await press("Join");
-    await press("Captions");
+    await barPress("Captions");
   },
 });
 
@@ -354,7 +366,7 @@ export const CaptionsTall: StoryObj = screen(ENG, {
   }),
   play: async () => {
     await press("Join");
-    await press("Captions");
+    await barPress("Captions");
     (await onPage(".call-captions-grip")).focus();
     await userEvent.keyboard("{End}");
   },
@@ -366,8 +378,8 @@ export const VoiceCapped: StoryObj = screen(ENG, {
   play: async () => press("Join"),
 });
 
-/** An agent waiting for a voice: it says it will join in a moment, never that anything is full. */
-export const AgentJoining: StoryObj = screen(ENG, {
+/** An agent just added: its tile rings until it is really in, never counted before. */
+export const AgentRinging: StoryObj = screen(ENG, {
   state: standup({}, [{ kind: "agent", id: ATLAS_ID, state: "joining", voice: "on" }], [ADA_ID]),
   play: async () => press("Join"),
 });
@@ -455,7 +467,7 @@ export const AgentCameraMenu: StoryObj = screen(ENG, {
 });
 
 /** Settings › Camera on the agent's page: every room by kind, the one in use checked and moving. */
-export const AgentCameraSettings: StoryObj = screen(`/org/${ORG_ID}/agents/${ADA_ID}?tab=settings`, {
+export const AgentCameraSettings: StoryObj = screen(`/org/${ORG_ID}/agents/${ADA_ID}?tab=settings&sec=calls`, {
   state: (s) => {
     s.voiceCalls = fakeVoiceCalls();
     return rooms(s);
@@ -509,8 +521,7 @@ const toInvite = (s: FakeState) => {
 const openInvite = async () => {
   await onPage(".ac-msg");
   await press("Join");
-  const stage = await within(document.body).findByRole("region", { name: "The call" }, { timeout: 5000 });
-  await userEvent.click(within(stage).getByRole("button", { name: "Invite" }));
+  await barPress("Invite");
   return dialogOpen("Invite to the call");
 };
 
@@ -668,7 +679,7 @@ export const MyCaptionWaiting: StoryObj = screen(ENG, {
   state: standup({ speakingLater: ["u:u-walter"] }),
   play: async () => {
     await press("Join");
-    await press("Captions");
+    await barPress("Captions");
   },
 });
 
@@ -1021,6 +1032,18 @@ export const RecapFailed: StoryObj = screen(ENG, {
   },
 });
 
+/** No agent of the call had an AI to write it with: it says so, with one to connect and the transcript. */
+export const RecapNoAi: StoryObj = screen(ENG, {
+  state: (s) => {
+    withRecap("failed")(s);
+    const card = s.messages.find((m) => m.id === "m-recap")?.meta?.callRecap as CallRecapCard | undefined;
+    const ai = { agentId: ADA_ID, code: "no_ai", reason: "no_key" };
+    if (card) Object.assign(card, { actionItems: [], decisions: [], sections: [], ai });
+    s.aiStatus = { any: true, agents: [{ agentId: ADA_ID, state: "no_ai" }] };
+    return s;
+  },
+});
+
 /** Tasks made: each item names its task. */
 export const RecapTasksMade: StoryObj = screen(ENG, { state: withRecap("tasks_made"), play: recapShown });
 
@@ -1092,7 +1115,7 @@ export const RecapTranscript: StoryObj = screen(ENG, {
 });
 
 /** Ada's settings: Voice and calls, with a sample of each voice and how much the face reacts. */
-export const AgentVoice: StoryObj = screen(`/org/${ORG_ID}/agents/${ADA_ID}?tab=settings`, {
+export const AgentVoice: StoryObj = screen(`/org/${ORG_ID}/agents/${ADA_ID}?tab=settings&sec=calls`, {
   state: (s) => {
     s.voiceCalls = fakeVoiceCalls();
     const ada = s.agents.find((a) => a.id === ADA_ID);
@@ -1126,7 +1149,7 @@ export const RecordConfirm: StoryObj = screen(ENG, {
   state: standup(speaking),
   play: async () => {
     await press("Join");
-    await press("Record");
+    await barPress("Record");
     await dialogOpen("Record this call?");
   },
 });
@@ -1141,7 +1164,7 @@ export const RecordStarting: StoryObj = screen(ENG, {
   },
   play: async () => {
     await press("Join");
-    await press("Record");
+    await barPress("Record");
   },
 });
 

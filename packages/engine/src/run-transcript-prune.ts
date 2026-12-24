@@ -8,14 +8,17 @@ const DAY_MS = 86_400_000;
  * from its note (`ANSWER_ANYWAY_MS`), written just after the run ends, so a day more.
  */
 export const RUN_TRANSCRIPT_KEPT_DAYS = 8;
-/** A failed or canceled run keeps it longer: its person may still press Continuar (`continueRun`). */
+/**
+ * A failed or canceled run, or one whose answer was cut off midway, keeps it longer: its person may still press
+ * Continuar (`continueRun`).
+ */
 export const RUN_STOPPED_TRANSCRIPT_KEPT_DAYS = 30;
 
 /**
  * What an old ended run is still read for, none of it from the conversation: who is behind it (without `steeredBy`, a
  * consultation hidden from that person would show), what holds its mission from going on, the hash of the prompt a
  * mission's session last had, and what the run history shows. A list of what stays, so a key added to the transcript is
- * dropped by default (ADR 0333).
+ * dropped by default (ADR 0334).
  */
 const KEPT_KEYS = [
   "steeredBy",
@@ -30,6 +33,16 @@ const KEPT_KEYS = [
 ];
 /** Of the catch-up check, what `catchUpBar` and `overruledHere` read for 30 days; never its brief or its reasons. */
 const KEPT_TRIAGE_KEYS = ["outcome", "overruledAt"];
+
+/**
+ * Whether a run's reply is an answer cut off midway that nobody continued yet (`cutAnswerOf`, `continue-run.ts`).
+ * `offset 0`: one lookup by id for each run asked, never the whole of `messages` read into a hash for every batch.
+ */
+const cutOff = sql`exists (
+  select 1 from messages m, unnest(array[m.meta -> 'brainInterrupted', m.meta -> 'interrupted']) cut
+  where m.id = agent_runs.reply_message_id and m.org_id = agent_runs.org_id and m.deleted_at is null
+    and cut -> 'continuable' = 'true'::jsonb and cut ->> 'continuedRunId' is null
+  offset 0)`;
 
 /** The object `from` with only `keys`, those it has. */
 const only = (from: SQL, keys: string[]) =>
@@ -60,7 +73,9 @@ export async function pruneEndedRunTranscripts(
           where case
             when status not in ('done', 'failed', 'canceled') then false
             when coalesce(finished_at, created_at) >= case when status = 'done' then ${done} else ${stopped} end then false
-            else not transcript ? 'pruned'
+            when transcript is null or transcript ? 'pruned' then false
+            when status = 'done' and coalesce(finished_at, created_at) >= ${stopped} then not ${cutOff}
+            else true
           end
           order by created_at, id
           limit ${batch}

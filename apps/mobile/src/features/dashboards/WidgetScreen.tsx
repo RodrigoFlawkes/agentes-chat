@@ -1,4 +1,6 @@
 import {
+  opensComputer,
+  useAllowWidget,
   useAskWidgetChange,
   useBuildOnceAi,
   useDesktopStatus,
@@ -11,6 +13,7 @@ import {
   type WidgetSchedule,
   type WidgetUpdate,
   type WidgetWait,
+  widgetAllowWords,
   widgetCardStatus,
   widgetPressText,
   widgetWaitFix,
@@ -106,6 +109,7 @@ function Detail({ widget: w, refetch }: { widget: WidgetDetail; refetch: () => P
   const display = useWidgetMode(w.id);
   const pull = usePullRefresh(refetch);
   const refresh = useRefreshWidget(orgId);
+  const allow = useAllowWidget(orgId);
   const update = useUpdateWidget(orgId);
   const remove = useRemoveWidget(orgId);
   useBuildOnceAi(orgId, w, w.canEdit);
@@ -173,6 +177,28 @@ function Detail({ widget: w, refetch }: { widget: WidgetDetail; refetch: () => P
         },
       ],
     );
+
+  // "Allow" (ADR 0135, addendum of 2026-12-23): what its agent may use from now on is said before it is allowed, in
+  // the web's words.
+  const toAllow = w.failure?.allow ?? [];
+  const confirmAllow = () => {
+    const said = widgetAllowWords(t, toAllow, look.name || t("channel.unknownAgent"));
+    Alert.alert(
+      said.title,
+      [said.body, ...said.tools.map((tool) => [tool.covers, tool.caution].filter(Boolean).join(" "))].join("\n\n"),
+      [
+        { text: t("mobile.common.cancel"), style: "cancel" },
+        {
+          text: t("widgets.failure.allow.action"),
+          onPress: () =>
+            allow.mutate(
+              { widgetId: w.id, keys: toAllow.map((a) => a.key) },
+              { onSuccess: successHaptic, onError: failed },
+            ),
+        },
+      ],
+    );
+  };
 
   const alertLine = w.alert.enabled
     ? w.alert.condition
@@ -278,13 +304,13 @@ function Detail({ widget: w, refetch }: { widget: WidgetDetail; refetch: () => P
             ) : null}
             {/* That it failed is its agent's word in the card (ADR 0135 §22), why is the history's: here only the way
                 out. No AI to build with: Connect, or who can (never Resolve, which comes back once one is there); else
-                Resolve. */}
+                Allow when all it lacks is a permission this person may give, or Resolve. */}
             {w.status === "failed" && w.failure ? (
               needsAi ? (
                 aiWay ? (
                   <View style={styles.failure}>
                     {"connect" in aiWay ? (
-                      <Button size="sm" variant="secondary" label={t("noAi.action")} onPress={aiWay.connect} />
+                      <Button size="sm" variant="secondary" label={t("connectAi.title.any")} onPress={aiWay.connect} />
                     ) : (
                       <Text variant="footnote" tone="muted" style={styles.grow}>
                         {aiWay.locked}
@@ -297,9 +323,9 @@ function Detail({ widget: w, refetch }: { widget: WidgetDetail; refetch: () => P
                   <Button
                     size="sm"
                     variant="secondary"
-                    label={t("widgets.failure.resolve")}
-                    loading={refresh.isPending}
-                    onPress={updateNow}
+                    label={t(toAllow.length ? "widgets.failure.allow.action" : "widgets.failure.resolve")}
+                    loading={refresh.isPending || allow.isPending}
+                    onPress={toAllow.length ? confirmAllow : updateNow}
                   />
                 </View>
               ) : null
@@ -426,7 +452,7 @@ function WaitFix({ agentId, wait }: { agentId: string; wait: WidgetWait }) {
   const owner = owns(dir.anyAgent(agentId));
   // Its budget for who manages the agent (the server's `canManage`); its AI for them and its owner.
   const fix = widgetWaitFix(wait, { admin: managesAgent(dir.agentById.get(agentId)), owner });
-  const watches = useDesktopStatus(orgId, agentId, { enabled: fix === "openComputer" }).isSuccess;
+  const watches = opensComputer(useDesktopStatus(orgId, agentId, { enabled: fix === "openComputer" }));
   if (!fix || (fix === "openComputer" && !watches)) return null;
   const go = fix === "openComputer" ? openComputer : fix === "raiseBudget" ? openAgentEdit : openAgentAi;
   return (

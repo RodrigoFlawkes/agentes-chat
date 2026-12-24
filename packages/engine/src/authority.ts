@@ -3,11 +3,20 @@ import { caches, cachesEnabled } from "./cache";
 import { threadIsConfidential } from "./confidential";
 import { ownTyped } from "./message-origin";
 import { OPEN_MISSION_STATUSES } from "./mission-limits";
-import { getMembership } from "./organizations";
+import { getMembership, outsideOfMember } from "./organizations";
 import { type RoutineBrief, routineBriefOf } from "./routine-brief";
 import { RUN_STATE_KEYS, runState } from "./run-state";
 
-const { agentRuns, agentWorks, messages, missionParticipants, missions, routineRuns } = schema;
+const {
+  agentMailItems,
+  agentMailThreads,
+  agentRuns,
+  agentWorks,
+  messages,
+  missionParticipants,
+  missions,
+  routineRuns,
+} = schema;
 
 /**
  * Who is behind a run (ADR 0053, addendum of 2026-10-31): the one gate every "who asked?" check goes
@@ -41,14 +50,62 @@ export type RunAuthority =
    * `answerOnly`: the asker's DM copy of a question whose answer uses wiki content their conversation (`channelId`) may
    * not see (`wiki-dm.ts`): it only answers and changes that content, the run where they asked does the rest
    * (`run-policy.ts`), until the asker writes into it (`steeredBy`).
+   * `apart`: work a member asked for in an outside meeting (`askPlace`), and all that comes of it: its answer is heard by
+   * others than who reads its conversation, so it reads nothing written there but its own thread.
    */
-  | { kind: "person"; personId: string; relayed?: true; answerOnly?: { channelId: string } }
+  | { kind: "person"; personId: string; relayed?: true; apart?: true; answerOnly?: { channelId: string } }
   | { kind: "routine"; personId: null; brief: RoutineBrief | null }
   /**
    * `brief`: the routine whose report or work woke it (reasons `routine_report` and `routine`), whose bounds it keeps.
    * `appId`: the integration app whose message it answers (reason `app`).
+   * `mail`, `memberId`: the email it answers and the member who wrote it (`MailRoot`).
+   * `senderLeft`: that member is no member any more. The run reads as a stranger's, but what started it, and all it read
+   * until then, was a member's: it goes no further (`executor.ts`).
    */
-  | { kind: "unattended"; personId: null; reason: UnattendedReason; brief?: RoutineBrief | null; appId?: string };
+  | ({
+      kind: "unattended";
+      personId: null;
+      reason: UnattendedReason;
+      brief?: RoutineBrief | null;
+      appId?: string;
+      senderLeft?: true;
+    } & MailRoot);
+
+/**
+ * An email to the agent's own address, as the server marked its message (`meta.mail`). `itemId`: the email that started
+ * the work, so a follow-up still knows whom it may answer; `messageId`: its message in the room; `conversation`: its room
+ * (which is flat) and whether a member wrote: a stranger's email never joins a run that reads the workspace, nor does its
+ * run read a member's. `memberId`: the member it was proven to come from, absent for anyone else and from a run's
+ * authority once they are no member or someone outside is in the conversation. `limitedMemberId`: in its place, in the root alone, for a member writing where
+ * someone outside takes part. An email is not a session: it never puts that member behind the run.
+ */
+export interface MailRoot {
+  mail?: { itemId: string; messageId: string; conversation: string };
+  memberId?: string;
+  limitedMemberId?: string;
+}
+
+/** Whether the member who wrote an email (`MailRoot`) has left since; back as an outside collaborator, they have too. */
+export async function mailWriterLeft(
+  db: Executor,
+  orgId: string,
+  root: Pick<MailRoot, "memberId" | "limitedMemberId">,
+): Promise<boolean> {
+  const writer = root.memberId ?? root.limitedMemberId;
+  if (!writer) return false;
+  return !(await getMembership(db, writer, orgId)) || (await outsideOfMember(db, orgId, writer)) !== null;
+}
+
+/** Whether someone outside takes part by now in the conversation of the email a member's run works on. */
+async function outsiderCameIn(db: Executor, orgId: string, { mail, memberId }: MailRoot): Promise<boolean> {
+  if (!mail || !memberId || !UUID.test(mail.itemId)) return false;
+  const [thread] = await db
+    .select({ outsider: agentMailThreads.outsider })
+    .from(agentMailItems)
+    .innerJoin(agentMailThreads, eq(agentMailThreads.id, agentMailItems.threadId))
+    .where(and(eq(agentMailItems.orgId, orgId), eq(agentMailItems.id, mail.itemId)));
+  return thread?.outsider === true;
+}
 
 /**
  * Why nobody is behind an unattended run: a routine's report woke it (`routine_report`), its chain roots in a
@@ -57,25 +114,36 @@ export type RunAuthority =
  */
 export type UnattendedReason = "routine_report" | "routine" | "agent" | "app";
 
-/** Where a chain's root message is: its channel, its thread (null when it is top-level) and itself. */
-export type RootAt = { channelId: string; threadId: string | null; messageId: string };
+/**
+ * Where a chain's root message is: its channel, its thread (null when it is top-level) and itself. `viaApp`: an AI app
+ * the person connected sent it in their name (`meta.via`), and reads the answer itself.
+ */
+export type RootAt = { channelId: string; threadId: string | null; messageId: string; viaApp?: true };
 
 /** The conversation a root message is part of: its channel and thread (the message itself when it starts one). */
 const conversationOf = (at: RootAt) => `${at.channelId}:${at.threadId ?? at.messageId}`;
 
 /** What a message's chain roots in. `at`: the message the walk stopped at (none when the chain couldn't be read). */
 export type MessageRoot =
-  /** `relayed`: that person's message wasn't typed in our apps (`ownTyped`, ADR 0250). `answerOnly`: see `RunAuthority`. */
-  | { kind: "person"; personId: string; relayed?: true; answerOnly?: { channelId: string }; at?: RootAt }
+  /** `relayed`: that person's message wasn't typed in our apps (`ownTyped`, ADR 0250). The rest: see `RunAuthority`. */
+  | {
+      kind: "person";
+      personId: string;
+      relayed?: true;
+      apart?: true;
+      answerOnly?: { channelId: string };
+      at?: RootAt;
+    }
   /** `briefMessageId`: the routine's brief the chain started from, when known. */
   | { kind: "routine"; briefMessageId: string | null }
   /** `backgroundRunId`: the routine's run that handed it off (the notice's `refs.runId`). */
   | { kind: "routine_report"; backgroundRunId: string | null }
   /**
    * An integration app's message (ADR 0251): nobody is behind it, whoever writes into the run later. `conversation`:
-   * its channel and thread (the message itself when it starts one), the one outside conversation it relays.
+   * its channel and thread (the message itself when it starts one), the one outside conversation it relays. An email's
+   * is its room and who writes (`mailRootOf`).
    */
-  | { kind: "app"; appId: string; conversation: string }
+  | ({ kind: "app"; appId: string; conversation: string } & MailRoot)
   | { kind: "agent"; at?: RootAt };
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,6 +164,30 @@ type MessageLink = {
   threadId: string | null;
 };
 
+/**
+ * The email an app message's `meta.mail` marks; undefined for any other. Only `app` authors are asked. `fromMember`: a
+ * member wrote it, in a thread someone outside takes part in; `fromAgent`: another agent of the workspace did;
+ * `fromAccount`: an outside collaborator, or an account not confirmed. Their runs have a stranger's limits. The first two
+ * share a conversation, which keeps the workspace's own words from everyone else's runs, and each such account has one.
+ */
+function mailRootOf({ channelId, messageId }: RootAt, meta: Record<string, unknown>) {
+  const mail = meta.mail as Record<string, unknown> | undefined;
+  if (typeof mail?.itemId !== "string") return undefined;
+  const id = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  const [memberId, limitedMemberId, account] = [id(mail.memberId), id(mail.fromMember), id(mail.fromAccount)];
+  const writer = memberId
+    ? "member"
+    : limitedMemberId || mail.fromAgent === true
+      ? "member-limited"
+      : account
+        ? `account:${account}`
+        : "outsider";
+  return {
+    mail: { itemId: mail.itemId, messageId, conversation: `${channelId}:${writer}` },
+    ...(memberId ? { memberId } : limitedMemberId ? { limitedMemberId } : {}),
+  };
+}
+
 const noticeOf = (meta: Record<string, unknown>) =>
   meta.notice as { kind?: unknown; refs?: Record<string, unknown> } | undefined;
 
@@ -104,7 +196,7 @@ const noticeOf = (meta: Record<string, unknown>) =>
  * reply, a wait's result, a follow-up, a decision on a proposed agent), or the run that started the task
  * (`machineTask`) or asked for the folder (`machineAccess`) the line ends. Null when it names none.
  */
-function returnsTo(meta: Record<string, unknown>): string | null {
+export function returnsTo(meta: Record<string, unknown>): string | null {
   for (const link of [noticeOf(meta)?.refs, meta.machineTask, meta.machineAccess]) {
     const runId = (link as { runId?: unknown } | undefined)?.runId;
     if (typeof runId === "string" && UUID.test(runId)) return runId;
@@ -142,6 +234,47 @@ export async function messageRoot(
 export async function rootMessageId(db: Executor, orgId: string, messageId: string): Promise<string | null> {
   const root = await readRoot(db, orgId, messageId);
   return (root && "at" in root && root.at?.messageId) || null;
+}
+
+/** The message that started a run and whether it works in the background: neither ever changes. */
+async function runTrigger(db: Executor, orgId: string, runId: string) {
+  return caches.runTriggers.getOrLoad(
+    `${orgId}:${runId}`,
+    async () => {
+      const [run] = await db
+        .select({ triggerMessageId: agentRuns.triggerMessageId, background: agentRuns.background })
+        .from(agentRuns)
+        .where(and(eq(agentRuns.orgId, orgId), eq(agentRuns.id, runId)));
+      return run;
+    },
+    (run) => run !== undefined,
+  );
+}
+
+/** Notes a claimed run's trigger, so the messages it writes read it from memory. */
+export function noteRunTrigger({
+  id,
+  orgId,
+  triggerMessageId,
+  background,
+}: Pick<AuthorityRun, "id" | "orgId" | "triggerMessageId" | "background">) {
+  if (cachesEnabled()) caches.runTriggers.set(`${orgId}:${id}`, { triggerMessageId, background });
+}
+
+/**
+ * The person whose connected AI app sent the message a run's chain roots in, that message and its channel; null when the
+ * chain roots in anything else (words they typed or sent from an outside chat, a routine, nobody).
+ */
+export async function appBehindRun(
+  db: Executor,
+  orgId: string,
+  runId: string,
+): Promise<{ personId: string; messageId: string; channelId: string } | null> {
+  const run = await runTrigger(db, orgId, runId);
+  if (!run || run.background) return null;
+  const root = await readRoot(db, orgId, run.triggerMessageId);
+  if (root?.kind !== "person" || !root.at?.viaApp) return null;
+  return { personId: root.personId, messageId: root.at.messageId, channelId: root.at.channelId };
 }
 
 /** `messageRoot`, null when the chain is broken or too long (nobody, for authority; unknown, for a principal). */
@@ -209,14 +342,15 @@ async function walkRoot(
     const at: RootAt = { channelId: m.channelId, threadId: m.threadId, messageId: id };
     if (m.authorType === "app") {
       const appId = (m.meta.app as { id?: unknown } | undefined)?.id;
-      return typeof appId === "string"
-        ? { kind: "app", appId, conversation: conversationOf(at) }
-        : { kind: "agent", at };
+      if (typeof appId !== "string") return { kind: "agent", at };
+      const mail = mailRootOf(at, m.meta);
+      return { kind: "app", appId, conversation: mail?.mail.conversation ?? conversationOf(at), ...mail };
     }
     if (m.authorType === "person") {
       // A routine's brief is written by its creator, but nobody is behind the work it starts.
       if (routineBriefOf(m.meta) || m.meta.background === true) return { kind: "routine", briefMessageId: id };
       if (!m.authorUserId) return { kind: "agent", at };
+      if ((m.meta.via as { kind?: unknown } | undefined)?.kind === "app") at.viaApp = true;
       return ownTyped(m)
         ? { kind: "person", personId: m.authorUserId, at }
         : { kind: "person", personId: m.authorUserId, relayed: true, at };
@@ -247,9 +381,14 @@ async function walkRoot(
     ) {
       const personId = notice.refs?.personId;
       if (typeof personId !== "string" || !personId) return { kind: "agent", at };
-      return notice.refs?.relayed === "1"
-        ? { kind: "person", personId, relayed: true, at }
-        : { kind: "person", personId, at };
+      const { relayed, apart } = notice.refs ?? {};
+      return {
+        kind: "person",
+        personId,
+        ...(relayed === "1" ? { relayed: true } : {}),
+        ...(notice.kind === "call_ask" && apart === "1" ? { apart: true } : {}),
+        at,
+      };
     }
     // Work that comes back to the agent continues the run it came back to, for whoever is behind that run; a
     // routine's own message roots in the routine's run that posted it.
@@ -259,10 +398,7 @@ async function walkRoot(
       (await workRunOf(db, orgId, m.meta)) ??
       (await routinePostRun(db, { orgId, ...m }));
     if (!runId) return { kind: "agent", at };
-    const [run] = await db
-      .select({ triggerMessageId: agentRuns.triggerMessageId, background: agentRuns.background })
-      .from(agentRuns)
-      .where(and(eq(agentRuns.orgId, orgId), eq(agentRuns.id, runId)));
+    const run = await runTrigger(db, orgId, runId);
     if (!run) return null;
     if (run.background) return { kind: "routine", briefMessageId: run.triggerMessageId };
     id = run.triggerMessageId;
@@ -475,7 +611,22 @@ export async function runAuthority(db: Executor, run: AuthorityRun, trigger?: Me
     const steeredBy = root.answerOnly ? steeredByOf(run.transcript ?? run.state) : null;
     return steeredBy ? steeredAuthority(db, run, steeredBy, run.transcript ?? run.state) : root;
   }
-  if (root.kind === "app") return { kind: "unattended", personId: null, reason: "app", appId: root.appId };
+  if (root.kind === "app") {
+    const { appId, mail } = root;
+    // Read now: someone who left the workspace since they wrote is a stranger to a follow-up, or to a run still going.
+    const senderLeft = await mailWriterLeft(db, run.orgId, root);
+    // And with someone outside in the conversation since, the run may read their words: it gets a stranger's limits.
+    const member = root.memberId && !senderLeft && !(await outsiderCameIn(db, run.orgId, root));
+    return {
+      kind: "unattended",
+      personId: null,
+      reason: "app",
+      appId,
+      ...(mail && { mail }),
+      ...(member && { memberId: root.memberId }),
+      ...(senderLeft && { senderLeft: true as const }),
+    };
+  }
   const unsteered: RunAuthority =
     root.kind === "agent"
       ? { kind: "unattended", personId: null, reason: "agent" }
@@ -517,7 +668,7 @@ export async function feedingBrief(
  * never sends a credential, its writes to connected apps and its mail sends always ask a person (ADR 0038, 0053 §3),
  * except the routine's own actions on its own run and on the runs its report or the job's own work coming back woke
  * (`onOwnJob`).
- * A run an integration app's message woke (reason `app`, ADR 0251) is fed the same way: by someone outside.
+ * A run an integration app's message or an email woke (reason `app`, ADR 0251) is fed the same way: by someone outside.
  */
 export const fedByRoutine = (authority: RunAuthority | null): boolean =>
   authority?.kind === "routine" || (authority?.kind === "unattended" && authority.reason !== "agent");
@@ -539,11 +690,20 @@ export const fedByInbound = (authority: RunAuthority | null): boolean =>
   !!authority && authority.kind !== "person" && fedByRoutine(authority) && authority.brief?.inbound === true;
 
 /**
- * A run an integration app's message started (ADR 0251): someone outside wrote what feeds it and reads its reply, so
- * it also keeps the workspace's own data out of reach unless a person approves (ADR 0252).
+ * A run an integration app's message started (ADR 0251), or a stranger's email: someone outside wrote what feeds it and
+ * reads its reply, so it also keeps the workspace's own data out of reach unless a person approves (ADR 0252).
  */
 export const fromApp = (authority: RunAuthority | null): authority is Extract<RunAuthority, { kind: "unattended" }> =>
-  authority?.kind === "unattended" && authority.reason === "app";
+  authority?.kind === "unattended" && authority.reason === "app" && !authority.memberId;
+
+/** A run an email to the agent's own address started, a member's or a stranger's: nobody reads the room it works in. */
+export const mailFed = (
+  authority: RunAuthority | null,
+): authority is Extract<RunAuthority, { kind: "unattended" }> & Required<Pick<MailRoot, "mail">> =>
+  authority?.kind === "unattended" && authority.mail !== undefined;
+
+/** `mailFed`, by someone not proven to be a member: a person approves whatever it reads or changes, at every level. */
+export const strangerMail = (authority: RunAuthority | null): boolean => mailFed(authority) && !authority.memberId;
 
 /** The one outside conversation a run an app's message started relays (`MessageRoot` `app`); null for any other run. */
 export async function appConversationOfRun(db: Executor, orgId: string, runId: string): Promise<string | null> {
@@ -610,7 +770,8 @@ export const accountablePerson = (authority: RunAuthority): string | null =>
  * GitHub event from outside, what the agent started alone), one per conversation it started in; `mission:<id>` for an
  * open mission's work in its home thread, and for what its owner or a deciding participant writes there. Nothing joins,
  * steers into or is answered by a run of another principal: the agent works on it in a run of its own. Null when it
- * can't be read (a broken chain, a routine's brief gone): such a message joins nothing and nothing joins such a run.
+ * can't be read (a broken chain, a routine's brief gone) or whoever wrote the email has left the workspace: such a
+ * message joins nothing and nothing joins such a run.
  *
  * `origin`: a person's principal also names who may read where their request started (`person:<id>@<audience>`,
  * `audienceOf`), for the agents' DM, where one consulted run answers every question it read: a private channel's
@@ -635,7 +796,11 @@ export async function messagePrincipal(
     if (!root.at) return null;
     return (await missionPrincipal(db, orgId, root.at, null)) ?? `agent:${conversationOf(root.at)}`;
   }
-  if (root.kind === "app") return `app:${root.appId}:${root.conversation}`;
+  if (root.kind === "app") {
+    // The run of a member who has left is a stranger's: no email of the members still there joins it.
+    if (await mailWriterLeft(db, orgId, root)) return null;
+    return `app:${root.appId}:${root.conversation}`;
+  }
   const brief = await feedingBrief(db, orgId, root);
   if (!brief || !UUID.test(brief.routineRunId)) return null;
   const [fired] = await db

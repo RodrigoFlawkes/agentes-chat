@@ -1,3 +1,4 @@
+import { planLine } from "@agenteschat/ui/plan-state";
 import type { TFunction } from "i18next";
 import type {
   AccountOrderGroup,
@@ -254,6 +255,7 @@ export function planMeterText(
 ): {
   window(w: Pick<MeterWindow, "kind" | "label">): string;
   short(w: Pick<MeterWindow, "kind" | "label">): string;
+  used(percent: number): string;
   resets(iso: string): string;
   almost: string;
   limited(until: string | null): string;
@@ -273,6 +275,7 @@ export function planMeterText(
   return {
     window: (w) => named(w, "window"),
     short: (w) => named(w, "short"),
+    used: (percent) => t("billing.shareUsed", { share: `${percent}%` }),
     resets: (iso) => {
       const { day, time } = resetWhen(locale, iso, now);
       return day ? t("aiAccounts.usage.resetsOn", { day, time }) : t("aiAccounts.usage.resetsAt", { time });
@@ -316,13 +319,13 @@ export function planWord(
   return plan.state === "limited" ? text.limited(plan.until) : plan.paid ? text.paid(plan.paid) : text.almost;
 }
 
-/** Someone else's plan's state in a few words, said too when it is fine ("Com folga"): nothing else on its row says it. */
-export const roomWord = (
+/** How much of a plan is used, for a row's line ("5 hours 84% used"), or until when it is at its limit; null: unknown. */
+export const planRoom = (
   t: TFunction,
   locale: string,
-  plan: { state: "ok" | "almost" | "limited"; until: string | null } | null,
+  usage: PlanUsage | null | undefined,
   now = new Date(),
-) => (plan?.state === "ok" ? t("connectAi.have.plenty") : planWord(t, locale, plan, now));
+): string | null => (usage ? (planLine(usage, planMeterText(t, locale, now), now.getTime())?.room ?? null) : null);
 
 /** A plan's limits are worth a line once a window is known or the plan refused a request: unknown is nothing. */
 const knownLimits = (usage: PlanUsage | null | undefined): usage is PlanUsage =>

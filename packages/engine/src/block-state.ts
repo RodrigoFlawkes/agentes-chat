@@ -91,7 +91,6 @@ async function blockFor(deps: ArtifactDeps, userId: string, orgId: string, artif
   return { ...a, channelId: a.channelId };
 }
 
-/** A block's state now, for someone who can see its conversation. */
 /** Reads a block's stored state for a caller that already loaded and authorized the artifact. */
 export async function loadBlockState(
   db: Database,
@@ -106,6 +105,7 @@ export async function loadBlockState(
   return viewOf(db, artifactId, version, row);
 }
 
+/** A block's state now, for someone who can see its conversation. */
 export async function getBlockState(
   deps: ArtifactDeps,
   userId: string,

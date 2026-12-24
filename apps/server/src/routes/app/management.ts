@@ -107,6 +107,7 @@ import {
 } from "@agenteschat/engine";
 import { contextWindowOf, nanoUsdToUsd, PROVIDERS, pricesAt, usdToNanoUsd } from "@agenteschat/providers";
 import { createRoute, z } from "@hono/zod-openapi";
+import { CallPace } from "./call-schemas";
 import {
   type AppDeps,
   body,
@@ -263,7 +264,7 @@ const Settings = z
     }),
     approvalsLevel: ApprovalsLevel.openapi({
       description:
-        "What every agent without its own choice asks before acting (ADR 0173). `risky` by default. Set with `PUT …/approvals-level`.",
+        "What every agent without its own choice asks before acting (ADR 0173). A new workspace starts at `never`. Set with `PUT …/approvals-level`.",
     }),
     voiceAvailable: z.boolean().openapi({
       description: "Read only: this server has a speech engine now, from its environment or from its owner's Settings.",
@@ -434,6 +435,7 @@ const AgentDetail = z
     callLook: z.enum(["calm", "natural", "expressive"]).openapi({
       description: "How lively its face is in calls: how often it nods and glances.",
     }),
+    callPace: CallPace.openapi({ description: "How fast it speaks in calls." }),
     cameraScene: z.string().nullable().openapi({
       description: "The room its camera shows in calls: the one in use (its default when nobody chose one).",
     }),
@@ -1761,6 +1763,7 @@ export function managementRoutes(deps: AppDeps) {
           mediaReplies: v.mediaReplies,
           voiceId: v.voiceId,
           callLook: v.callLook,
+          callPace: v.callPace,
           cameraScene: camera?.scene ?? null,
           channels: d.channels,
           createdAt: v.createdAt.toISOString(),
@@ -2078,9 +2081,9 @@ export function managementRoutes(deps: AppDeps) {
       tags: ["Usage"],
       security,
       summary:
-        "Continue a run a person stopped, or long work its AI provider cut off (same people as stopping it): a new run of the agent picks up where it stopped",
+        "Continue a run a person stopped, long work its AI provider cut off, or an answer cut off midway (same people as stopping it): a new run of the agent picks up where it stopped",
       description:
-        "Only for a run stopped by a person while it worked, long work its AI provider cut off (its end home has `meta.workEnd`), or a catch-up skipped as already handled (\"Responder mesmo assim\" on its note, `meta.usageWait.closed`, ADR 0136: also anyone who asked in it, for 7 days; the new run reads the catch-up and can't pass, and that conversation isn't skipped again for 7 days); once per reply (`meta.canceled.continuedRunId`, `meta.workEnd.continuedRunId`, `meta.usageWait.continuedRunId`). 409 `run.not_continuable` otherwise, 409 `run.agent_busy` while the agent already works in that conversation. The channel hears `run.continued`.",
+        "Only for a run stopped by a person while it worked, long work its AI provider cut off (its end home has `meta.workEnd`), an answer its AI's program or a server restart cut off midway (`continuable` in its `meta.brainInterrupted` or `meta.interrupted`), or a catch-up skipped as already handled (\"Responder mesmo assim\" on its note, `meta.usageWait.closed`, ADR 0136: also anyone who asked in it, for 7 days; the new run reads the catch-up and can't pass, and that conversation isn't skipped again for 7 days); once per reply (`meta.canceled.continuedRunId`, `meta.workEnd.continuedRunId`, `meta.usageWait.continuedRunId`, `meta.brainInterrupted.continuedRunId`, `meta.interrupted.continuedRunId`). 409 `run.not_continuable` otherwise, 409 `run.agent_busy` while the agent already works in that conversation. The channel hears `run.continued`.",
       request: { params: OrgParams.extend({ runId: z.uuid() }) },
       responses: { 200: json(z.object({ runId: z.uuid() })), ...errors },
     }),

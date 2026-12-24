@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { sealSecret, secretAad } from "@agenteschat/adapters";
-import { eq, schema, sql } from "@agenteschat/db";
+import { eq, inArray, schema, sql } from "@agenteschat/db";
 import { type ModelRequest, systemText } from "@agenteschat/providers";
 import {
   addRunStep,
@@ -12,6 +12,7 @@ import {
   consultationConversation,
   consultationNotice,
   consultationsIn,
+  continueRun,
   createChannel,
   createChatToolSource,
   createSayNowToolSource,
@@ -29,7 +30,9 @@ import {
   openDm,
   PLAN_ANSWER_TOOL,
   postPersonMessage,
+  RUN_STALE_MS,
   recoverStaleRuns,
+  runAuthorityById,
   setAgentComputerTarget,
   type ToolContext,
   type ToolSource,
@@ -114,6 +117,16 @@ describe("ask_agent", () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: "agent.consulted", agentId: f.agent.id, consultedAgentId: infra.id }),
     );
+  });
+
+  test("an answer too long to pass on whole says it was cut", async () => {
+    f = await setup({ askAgent: true, reply: consultReply(() => answer("Step by step. ".repeat(1500))) });
+    await addInfra();
+    await post("@dev how do we deploy to staging?");
+    await drainOutbox(f.db, f.handlers);
+    const [c] = await consultations();
+    expect(c?.status).toBe("answered");
+    expect(c?.answer).toEndWith("…");
   });
 
   test("the consulted run has no tool that posts on its own; its answer goes back to the asker, which relays it", async () => {
@@ -1119,10 +1132,33 @@ describe("ask_agent", () => {
     const long = new Date(Date.now() - 10 * 60_000);
     await f.db
       .update(schema.agentRuns)
-      .set({ status: "running", startedAt: long, heartbeatAt: long })
+      .set({
+        status: "running",
+        startedAt: long,
+        heartbeatAt: long,
+        // It had begun, and a call was cut in half.
+        transcript: {
+          messages: [
+            { role: "user", content: "Is staging free?" },
+            { role: "assistant", content: [{ type: "text", text: "Checking staging." }] },
+          ],
+        },
+      })
       .where(eq(schema.agentRuns.id, target.id));
+    await addRunStep(f.db, target, "tool_call", { toolUseId: "toolu_cut", name: "check", input: {} });
 
-    expect((await recoverStaleRuns({ db: f.db })).failed).toEqual([target.id]);
+    const later = new Date(Date.now() + 2 * RUN_STALE_MS);
+    expect((await recoverStaleRuns({ db: f.db }, { now: later })).failed).toEqual([target.id]);
+    // The asker has its own way on: no Continuar on the notice, which would do the work a second time.
+    const [failed] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, target.id));
+    const [cut] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.id, failed?.replyMessageId ?? ""));
+    expect(cut?.meta.interrupted).toEqual({ reason: "deploy", text: "Checking staging." });
+    await expect(continueRun({ db: f.db }, f.owner.id, f.org.id, target.id)).rejects.toMatchObject({
+      code: "run.not_continuable",
+    });
     await drainOutbox(f.db, handlers);
     expect((await consultations())[0]?.status).toBe("failed");
     expect((await runs()).filter((r) => r.agentId === f.agent.id).every((r) => r.status === "done")).toBe(true);
@@ -1530,4 +1566,85 @@ describe("ask_agent", () => {
     expect(notices.find((n) => n.channelId === f.general.id)?.body).toContain(`What you asked of @${infra.handle}`);
     for (const n of notices) expect(n.body).toContain("Their reason, in their words: «Mudou a prioridade»");
   });
+});
+
+test("who wrote into the run that asked isn't who the consulted run works for", async () => {
+  f = await setup();
+  const infra = await addInfra();
+  const bia = await addMember(f.db, f.org.id, "member", "bia");
+  await f.db
+    .update(schema.agents)
+    .set({ audienceMode: "people", audienceUserIds: [], consultable: false })
+    .where(eq(schema.agents.id, infra.id));
+  const dm = await createChannel(f.db, f.owner.id, f.org.id, { name: "between", visibility: "private" });
+  const said = (channelId: string, runId: string | null) =>
+    insertMessage(f.db, {
+      orgId: f.org.id,
+      channelId,
+      author: { type: "agent", agentId: f.agent.id, runId, hop: 0, stretchId: null },
+      body: "How is staging deployed?",
+    });
+  const run = async (agentId: string, channelId: string, trigger: string, transcript: Record<string, unknown>) => {
+    const [row] = await f.db
+      .insert(schema.agentRuns)
+      .values({
+        orgId: f.org.id,
+        agentId,
+        channelId,
+        threadRootId: trigger,
+        triggerMessageId: trigger,
+        trigger: "mention",
+        hop: 1,
+        status: "done",
+        transcript,
+      })
+      .returning({ id: schema.agentRuns.id });
+    return row?.id ?? "";
+  };
+  // Nobody is behind the run that asks until Bia, who may not talk to @infra, writes into it.
+  const nobodys = await run(f.agent.id, f.general.id, (await said(f.general.id, null)).id, { steeredBy: bia.id });
+  const asked = async (steeredBy?: string, asker = nobodys) => {
+    const question = await said(dm.id, asker);
+    const targetRunId = await run(infra.id, dm.id, question.id, steeredBy ? { steeredBy } : {});
+    await f.db.insert(schema.agentConsultations).values({
+      orgId: f.org.id,
+      askerRunId: asker,
+      askerAgentId: f.agent.id,
+      targetAgentId: infra.id,
+      channelId: dm.id,
+      messageId: question.id,
+      targetRunId,
+      waitId: crypto.randomUUID(),
+      question: "How is staging deployed?",
+      chain: [f.agent.id],
+      status: "answered",
+      answer: "With deploy.sh",
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    return targetRunId;
+  };
+  const shown = await asked();
+  const hidden = await asked(bia.id);
+  // Runs from before the state copy: read from the transcript.
+  const [oldShown, oldHidden] = [await asked(), await asked(bia.id)];
+  await f.db
+    .update(schema.agentRuns)
+    .set({ state: null })
+    .where(inArray(schema.agentRuns.id, [oldShown, oldHidden]));
+  // Bia asked for it herself.
+  const hers = await insertMessage(f.db, {
+    orgId: f.org.id,
+    channelId: f.general.id,
+    author: { type: "person", userId: bia.id },
+    body: "@dev how do we deploy?",
+  });
+  const herRun = await run(f.agent.id, f.general.id, hers.id, {});
+  const herFirst = await asked(undefined, herRun);
+  const herSecond = await asked(undefined, herRun);
+  expect(await runAuthorityById(f.db, f.org.id, shown)).toMatchObject({ kind: "unattended" });
+  const answers = new Map(
+    (await consultationsIn(f.db, f.org.id, f.general.id)).map((c) => [c.consultedRunId, c.answer]),
+  );
+  for (const id of [shown, oldShown]) expect(answers.get(id)).toBe("With deploy.sh");
+  for (const id of [hidden, oldHidden, herFirst, herSecond]) expect(answers.get(id)).toBeNull();
 });

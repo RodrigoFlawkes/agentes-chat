@@ -273,8 +273,11 @@ export function skillUpdateWords(t: TFunction, lang: string, s: SkillDetail) {
   };
 }
 
-/** What removing a skill does: who loses it, that it leaves the workspace, and that there's no way back in the apps. */
-export function skillRemovalText(t: TFunction, users: readonly { name: string }[]) {
+/**
+ * What removing a skill does: who loses it and that it leaves the workspace. `theirs`: someone else's personal one, which
+ * only its person brings back, so whoever removes it has no way back.
+ */
+export function skillRemovalText(t: TFunction, users: readonly { name: string }[], { theirs = false } = {}) {
   const who =
     users.length > 0
       ? t("skills.removeAgents", {
@@ -285,7 +288,7 @@ export function skillRemovalText(t: TFunction, users: readonly { name: string }[
           ),
         })
       : t("skills.removeNone");
-  return t("common.joinSentences", { a: who, b: t("skills.removeGone") });
+  return t("common.joinSentences", { a: who, b: t(theirs ? "skills.removeGone" : "skills.removeLeaves") });
 }
 
 /**

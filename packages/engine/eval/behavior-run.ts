@@ -67,6 +67,7 @@ import {
   isNoReply,
   type Judge,
   type JudgeRequest,
+  listMembers,
   openDm,
   postPersonMessage,
   type ReplyRef,
@@ -137,7 +138,7 @@ export interface BehaviorCase {
     topic?: string;
     /** Channel only: everything after the first prior message (and the trigger) is a reply in its thread. */
     thread?: boolean;
-    prior?: CaseMessage[];
+    prior?: (Omit<CaseMessage, "body"> & { body: Line })[];
     trigger: Omit<CaseMessage, "body"> & { body: Line };
     /**
      * The trigger is a routine's firing (ADR 0053): its background run starts in the routine's room with
@@ -351,14 +352,16 @@ const TOGETHER = new Set(["note_reply", "follow_through", "mention_needs_nothing
 function inLanguage(
   conv: BehaviorCase["conversation"],
   lang?: string,
-): Omit<BehaviorCase["conversation"], "trigger" | "consultation" | "note"> & {
+): Omit<BehaviorCase["conversation"], "trigger" | "consultation" | "note" | "prior"> & {
   trigger: CaseMessage;
+  prior?: CaseMessage[];
   consultation?: { from: string; origin: string };
   note?: { from: string; origin: string };
 } {
   return {
     ...conv,
     trigger: { ...conv.trigger, body: lineIn(conv.trigger.body, lang) },
+    prior: conv.prior?.map((m) => ({ ...m, body: lineIn(m.body, lang) })),
     consultation: conv.consultation && { ...conv.consultation, origin: lineIn(conv.consultation.origin, lang) },
     note: conv.note && { ...conv.note, origin: lineIn(conv.note.origin, lang) },
   };
@@ -377,12 +380,20 @@ export async function runCase(c: BehaviorCase, options: RunOptions): Promise<Cas
     const ownerName = conv.trigger.author !== "agent" ? conv.trigger.author : (personNames[0] ?? "Marina");
     const owner = await addPerson(db, ownerName);
     const { organization: org } = await createOrganization(db, owner.id, c.org);
+    // The cases expect sensitive actions to ask: the workspace asks for what is risky, not the new default `never`.
+    await db
+      .update(schema.organizationSettings)
+      .set({ approvalsLevel: "risky" })
+      .where(eq(schema.organizationSettings.orgId, org.id));
+    await db.update(schema.agents).set({ approvalsLevel: "risky" }).where(eq(schema.agents.orgId, org.id));
     const people = new Map([[ownerName, owner]]);
     for (const name of personNames.filter((n) => n !== ownerName)) {
       const p = await addPerson(db, name);
       await db.insert(schema.organizationMembers).values({ orgId: org.id, userId: p.id, role: "member" });
       people.set(name, p);
     }
+    // Joining gives a person their @handle; the rows above were written straight in.
+    await listMembers(db, org.id);
     const credential = await createCredential(db, keyWrapper, owner.id, org.id, {
       provider: "anthropic",
       label: "eval",

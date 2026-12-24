@@ -63,9 +63,15 @@ export interface ChatPrefs {
   wikiView?: WikiView;
 }
 
-/** Grouped bubbles on every device, unless the person chose a different look. */
+/** Grouped bubbles on the web and the desktop, unless the person chose a different look. */
 export const DEFAULT_CHANNEL_STYLE: ChatStyle = "bubbles";
 export const DEFAULT_DM_STYLE: ChatStyle = "bubbles";
+/**
+ * The phone's own default (ADR 0259, addendum of 2026-12-22): what others say stands on the page itself and mine in
+ * one quiet bubble. On a phone's width a bubble around every answer cost a fifth of each line to its sides and its
+ * padding, and a long answer read as a block; a page has the room to breathe. A look the person chose still wins.
+ */
+export const DEFAULT_PHONE_STYLE: ChatStyle = "comfortable";
 /**
  * Owner's decision (ADR 0259, addendum of 2026-12-17): my bubbles in a light shade of the conversation's color, the
  * agent's in a DM and the workspace's sky elsewhere. The ink one read as a heavy black block. A saved tone still wins.
@@ -114,6 +120,12 @@ export function chatLookOf(prefs: ChatPrefs | undefined, dm: boolean): { style: 
       };
 }
 
+/** `chatLookOf` on the phone, whose default is its own (`DEFAULT_PHONE_STYLE`). */
+export function phoneLookOf(prefs: ChatPrefs | undefined, dm: boolean): { style: ChatStyle; tone: ChatTone } {
+  const chosen = dm ? prefs?.dmStyle : prefs?.channelStyle;
+  return { ...chatLookOf(prefs, dm), style: chosen ?? DEFAULT_PHONE_STYLE };
+}
+
 /** Whether my own rows stand apart on the right. In the others, a row of mine is a row like anyone's. */
 export const mineOnRight = (style: ChatStyle) => style === "comfortable" || style === "bubbles";
 
@@ -128,16 +140,21 @@ export const opensAtLastRead = (prefs: ChatPrefs | undefined, unread: number) =>
   openAtOf(prefs) === "read" && unread > 0;
 
 /**
- * The first message that landed after `lastReadAt` and isn't mine: where the "Novas" line goes. Null: none in what's
- * loaded.
+ * The first message that landed after `lastReadAt` and isn't mine: where the "Novas" line goes. An agent's answer to my
+ * own AI app (`meta.answersAppOf`, the engine's) isn't unread for me. Null: none in what's loaded.
  */
 export function firstUnreadId(
-  messages: readonly Pick<Message, "id" | "author" | "createdAt">[],
+  messages: readonly (Pick<Message, "id" | "author" | "createdAt"> & { meta?: Message["meta"] })[],
   lastReadAt: string | null | undefined,
   meId: string | null,
 ): string | null {
   const after = lastReadAt ? Date.parse(lastReadAt) : -Infinity;
-  const first = messages.find((m) => landedAfter(m, after) && !(m.author.type === "person" && m.author.id === meId));
+  const first = messages.find(
+    (m) =>
+      landedAfter(m, after) &&
+      !(m.author.type === "person" && m.author.id === meId) &&
+      !(meId && m.meta?.answersAppOf === meId),
+  );
   return first?.id ?? null;
 }
 
@@ -145,25 +162,27 @@ export function firstUnreadId(
  * A conversation opened with something unread and nothing new at its end: the unread is a reply in a thread, which
  * the conversation shows as one line under the thread's root. The root to bring into view: the thread whose last
  * reply (not mine) is the latest after `lastReadAt`, among the roots in `messages` (the latest page, its own rows,
- * no replies). Null: something new is in the conversation itself, no thread has a reply since, or its root is older
- * than the latest page: a reply in a weeks-old thread would land the person on a message read long ago, so the
- * conversation opens at its end and the thread's line and the Threads mark carry the unread.
+ * no replies), one with something for me (`unread`) before the others. Null: something new is in the conversation
+ * itself, no thread has a reply since, or its root is older than the latest page: a reply in a weeks-old thread would
+ * land the person on a message read long ago, so the conversation opens at its end and the thread's line and the
+ * Threads mark carry the unread.
  */
 export function unreadThreadRootId(
-  messages: readonly Pick<Message, "id" | "author" | "createdAt">[],
-  threads: readonly Pick<ThreadInfo, "id" | "lastMessage">[],
+  messages: Parameters<typeof firstUnreadId>[0],
+  threads: readonly Pick<ThreadInfo, "id" | "lastMessage" | "unread">[],
   lastReadAt: string | null | undefined,
   meId: string | null,
 ): string | null {
   if (firstUnreadId(messages, lastReadAt, meId)) return null;
   const after = lastReadAt ? Date.parse(lastReadAt) : -Infinity;
   const drawn = new Set(messages.map((m) => m.id));
-  let found: { id: string; at: number } | null = null;
+  let found: { id: string; at: number; mine: boolean } | null = null;
   for (const x of threads) {
     const last = x.lastMessage;
     if (!last || !drawn.has(x.id) || (last.author.type === "person" && last.author.id === meId)) continue;
     const at = Date.parse(last.createdAt);
-    if (at > after && (!found || at > found.at)) found = { id: x.id, at };
+    const mine = (x.unread ?? 0) > 0;
+    if (at > after && (!found || (mine === found.mine ? at > found.at : mine))) found = { id: x.id, at, mine };
   }
   return found?.id ?? null;
 }

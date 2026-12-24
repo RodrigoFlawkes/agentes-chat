@@ -77,7 +77,7 @@ describe("IA e uso › Contas: who may use each account", () => {
     expect([mine, joao].map(rowTitle)).toEqual(["Conta sem nome", "Claude"]);
     expect([mine, joao].map(rowState)).toEqual(["", "Só João usa"]);
     // Only an account the viewer may use asks who uses it.
-    expect(rowUses(mine).textContent).toBe("Usar");
+    expect(rowUses(mine).textContent).toBe("Adicionar agentes");
     expect(rowUses(joao)).toBeNull();
     // Inside a sentence the unnamed one goes by its maker.
     await click(rowUses(mine));
@@ -315,23 +315,23 @@ describe("“Não fui eu”: the page the old address's notice opens", () => {
     expect(state.calls.filter((c) => c.method === "account.undoEmailChange").map((c) => c.args)).toEqual([
       ["tok-undo-1"],
     ]);
-    expect(screen().getByRole("heading", { name: "Seu e-mail voltou" })).toBeTruthy();
+    expect(screen().getByRole("heading", { name: "Seu e-mail voltou." })).toBeTruthy();
     expect(document.body.textContent).toContain("walter@example.com voltou a ser o e-mail da sua conta");
     expect(screen().getByRole("link", { name: "Entrar" }).getAttribute("href")).toBe(
       "/login?email=walter%40example.com",
     );
   });
 
-  test("a link used, run out or broken says so, with the way to sign in", async () => {
+  test("a link used, run out or broken says so, with the way into the app", async () => {
     const state = seedState({ me: null });
     state.undoError = new ApiError(404, "email.undo_gone", "This link expired or was already used");
     await renderApp("/email-undo?token=tok-old", { api: createFakeApi(state) });
     await click(screen().getByRole("button", { name: /Trazer de volta/ }));
-    expect(screen().getByRole("heading", { name: "Este link não vale mais" })).toBeTruthy();
-    expect(screen().getByRole("link", { name: "Entrar" })).toBeTruthy();
+    expect(screen().getByRole("heading", { name: "Este link não vale mais." })).toBeTruthy();
+    expect(screen().getByRole("link", { name: "Abrir o agentes.chat" })).toBeTruthy();
     cleanup();
     await renderApp("/email-undo", { api: createFakeApi(seedState({ me: null })) });
-    expect(screen().getByRole("heading", { name: "Este link não vale mais" })).toBeTruthy();
+    expect(screen().getByRole("heading", { name: "Este link não vale mais." })).toBeTruthy();
     expect(screen().queryByRole("button", { name: /Trazer de volta/ })).toBeNull();
   });
 

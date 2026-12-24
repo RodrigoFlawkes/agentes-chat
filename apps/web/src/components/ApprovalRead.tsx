@@ -20,7 +20,7 @@ import {
 import { nextLabel, upcomingAt, upperFirst, whenAt } from "@agenteschat/client/lib/format";
 import { Button, Locked } from "@agenteschat/ui";
 import { useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import {
   ApprovalChange,
   ApprovalTriggerQuote,
@@ -33,6 +33,7 @@ import { EmailLetter } from "@/components/EmailLetter";
 import { useOrg } from "@/components/org-context";
 import { RequestMore, useExpired } from "@/components/RequestCard";
 import { TYPED_VALUES } from "@/i18n";
+import { Trans } from "@/i18n/Trans";
 import { inlineWords } from "@/lib/markdown";
 import { ApproveButton, ConnectorMark, ExactAction, HeldLine, prLink, RefuseBox } from "@/pages/ApprovalsPage";
 import "./request-card.css";
@@ -48,10 +49,13 @@ export function ApprovalRead({
   approval: row,
   agent,
   members,
+  more = true,
 }: {
   approval: Approval;
   agent: Agent | undefined;
   members: Map<string, Member>;
+  /** Off where the page holds its ⋯ (the inbox's open item). */
+  more?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const { org, me } = useOrg();
@@ -160,7 +164,7 @@ export function ApprovalRead({
                   <Button size="sm" onClick={() => setRefusing(true)}>
                     {t("approval.refuse")}
                   </Button>
-                  <ApprovalMore approval={approval} agent={agent} />
+                  {more && <ApprovalMore approval={approval} agent={agent} />}
                 </div>
               )}
             </Locked>

@@ -52,7 +52,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ConnectFlow, type FlowState } from "@/components/ConnectFlow";
 import { ConnectorIcon } from "@/components/ConnectorIcon";
-import { LoadingLine, useStepText } from "@/components/Loading";
+import { ErrorState, LoadingLine, useStepText } from "@/components/Loading";
 import { ForWhom, type OwnerTab } from "@/components/OwnerScope";
 import { useOrg } from "@/components/org-context";
 import { useDirectory } from "@/hooks/useDirectory";
@@ -170,7 +170,7 @@ export function SkillPicker({
           ))}
         </div>
       ) : (
-        <span className="small muted">{t("skills.noResults", { q })}</span>
+        <span className="small muted">{t("common.noMatch", { q })}</span>
       )}
     </div>
   );
@@ -754,7 +754,7 @@ export function InstallSkillDialog({
             </DialogBody>
           </Locked>
           <DialogFooter note={installStep}>
-            <Button type="button" onClick={() => onOpenChange(false)}>
+            <Button type="button" stops={sending !== null} onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
             <Button type="submit" variant="primary" disabled={busy || (tab === "zip" && tooBig)} loading={busy}>
@@ -794,7 +794,9 @@ function ConnectedRepos({ onPick, onBack }: { onPick: (fullName: string) => void
           <LoadingLine width={220} />
         </div>
       ) : listing.isError ? (
-        <p className="ac-dialog__empty">{t("repos.unavailable")}</p>
+        <div className="ac-dialog__body">
+          <ErrorState message={t("repos.unavailable")} onRetry={() => void listing.refetch()} />
+        </div>
       ) : (
         <DialogSearchList
           query={q}
@@ -803,7 +805,7 @@ function ConnectedRepos({ onPick, onBack }: { onPick: (fullName: string) => void
           searchPlaceholder={t("repos.search")}
           listLabel={t("skills.connectedRepos")}
           isEmpty={accounts.length === 0}
-          emptyText={q.trim() ? t("repos.noMatch", { q: q.trim() }) : t("repos.none")}
+          emptyText={q.trim() ? t("common.noMatch", { q: q.trim() }) : t("repos.none")}
         >
           {accounts.map((a) => (
             <section key={a.login} className="skill-repos" aria-label={a.login}>

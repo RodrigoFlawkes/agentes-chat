@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import {
+  agentMailOf,
   ConfigError,
   envVars,
   loadConfig,
@@ -214,6 +215,44 @@ describe("loadConfig", () => {
     );
   });
 
+  test("agents' email: its four settings go together, and it may start with some workspaces", () => {
+    const mail = {
+      AGENT_MAIL_API_KEY: "test-key-not-real",
+      AGENT_MAIL_API_URL: "https://mail.example.com",
+      AGENT_MAIL_WEBHOOK_SECRET: "test-secret-not-real",
+      AGENT_MAIL_DOMAIN: "agents.example.com",
+    };
+    const on = loadConfig({ ...valid, ...mail });
+    expect(agentMailOf(on)).toEqual({
+      apiKey: "test-key-not-real",
+      baseUrl: "https://mail.example.com",
+      webhookSecret: "test-secret-not-real",
+      domain: "agents.example.com",
+      onlyOrgs: null,
+      ownDomainOrgs: [],
+    });
+    expect(redactConfig(on).AGENT_MAIL_API_KEY).toBe("********");
+    expect(redactConfig(on).AGENT_MAIL_WEBHOOK_SECRET).toBe("********");
+    expect(agentMailOf(loadConfig(valid))).toBeNull();
+    for (const name of Object.keys(mail)) {
+      expect(() => loadConfig({ ...valid, ...mail, [name]: undefined })).toThrow(new RegExp(`set ${name} too`));
+    }
+    for (const domain of ["Agents.example.com", "ada@agents.example.com", "https://agents.example.com"]) {
+      expect(() => loadConfig({ ...valid, ...mail, AGENT_MAIL_DOMAIN: domain })).toThrow(/AGENT_MAIL_DOMAIN/);
+    }
+
+    const [one, two] = ["0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b", "7eeb9517-aed7-40d7-ad65-500be42ed147"];
+    const some = loadConfig({ ...valid, ...mail, AGENT_MAIL_ONLY_ORGS: ` ${one.toUpperCase()}, ${two} ` });
+    expect(agentMailOf(some)?.onlyOrgs).toEqual([one, two]);
+    expect(() => loadConfig({ ...valid, ...mail, AGENT_MAIL_ONLY_ORGS: "acme" })).toThrow(/AGENT_MAIL_ONLY_ORGS/);
+    const own = (list: string) => loadConfig({ ...valid, ...mail, AGENT_MAIL_OWN_DOMAIN_ORGS: list });
+    expect(agentMailOf(own(` ${one.toUpperCase()}, ${two} `))?.ownDomainOrgs).toEqual([one, two]);
+    expect(agentMailOf(own("*"))?.ownDomainOrgs).toBeNull();
+    expect(() => own("acme")).toThrow(/AGENT_MAIL_OWN_DOMAIN_ORGS/);
+    // Alone it turns nothing on, and it is no half of a set.
+    expect(agentMailOf(loadConfig({ ...valid, AGENT_MAIL_ONLY_ORGS: one }))).toBeNull();
+  });
+
   test("calls: the voice service's address and both tokens go together, and the bridge token is its own", () => {
     const voice = {
       VOICE_SERVICE_URL: "http://voice.example.com:7890",
@@ -270,29 +309,30 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, ...reply, ...talk, VOICE_TALK_PRICES: "1" })).toThrow(/two prices/);
   });
 
-  test("the calendar people invite the assistant on: its address and key go together, with a voice service", () => {
+  test.each([
+    ["the calendar people invite the assistant on", "MEETING_CALENDAR_ADDRESS", "MEETING_CALENDAR_KEY"],
+    ["the account it is in Google Meet with", "MEETING_GOOGLE_ADDRESS", "MEETING_GOOGLE_KEY"],
+  ] as const)("%s: its address and key go together, with a voice service", (_, address, key) => {
     const voice = {
       VOICE_SERVICE_URL: "http://voice.example.com:7890",
       VOICE_SERVICE_TOKEN: "v".repeat(32),
       VOICE_BRIDGE_TOKEN: "w".repeat(32),
     };
-    const calendar = {
-      MEETING_CALENDAR_ADDRESS: "Assistant@example.com",
-      MEETING_CALENDAR_KEY: JSON.stringify({
+    const both = {
+      [address]: "Assistant@example.com",
+      [key]: JSON.stringify({
         type: "service_account",
         project_id: "example-project",
         private_key: "-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n-----END PRIVATE KEY-----\n",
         client_email: "calendar@example-project.iam.gserviceaccount.com",
       }),
     };
-    const on = loadConfig({ ...valid, ...voice, ...calendar });
-    expect(on.MEETING_CALENDAR_ADDRESS).toBe("assistant@example.com");
-    expect(on.MEETING_CALENDAR_KEY?.clientEmail).toBe("calendar@example-project.iam.gserviceaccount.com");
-    expect(redactConfig(on).MEETING_CALENDAR_KEY).toBe("********");
-    expect(() => loadConfig({ ...valid, ...voice, ...calendar, MEETING_CALENDAR_KEY: undefined })).toThrow(
-      /go together/,
-    );
-    expect(() => loadConfig({ ...valid, ...calendar })).toThrow(/needs VOICE_SERVICE_URL/);
+    const on = loadConfig({ ...valid, ...voice, ...both });
+    expect(on[address]).toBe("assistant@example.com");
+    expect(on[key]?.clientEmail).toBe("calendar@example-project.iam.gserviceaccount.com");
+    expect(redactConfig(on)[key]).toBe("********");
+    expect(() => loadConfig({ ...valid, ...voice, ...both, [key]: undefined })).toThrow(/go together/);
+    expect(() => loadConfig({ ...valid, ...both })).toThrow(/needs VOICE_SERVICE_URL/);
   });
 
   test("the chat surface bridge: its token needs a name and an address, the rest need the token, never an operator token", () => {

@@ -30,19 +30,18 @@
   padding: 8px 12px;
   border-radius: var(--radius-md);
   background: var(--plate);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 20px;
   color: var(--ink2);
 }
 
-/* A GitHub event with something to read or answer keeps those controls inside its own frame. */
+/* A GitHub event is one card, as wide as a message's: what it opens or answers with stays inside its frame. */
 .cn-github {
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--action-clear);
-  max-width: min(100%, var(--msg-card-w));
-  margin-inline: auto;
+  max-width: min(100%, var(--msgcard-w));
   padding: var(--action-clear);
   background: var(--raised);
   border-radius: var(--bubble-r);
@@ -70,13 +69,13 @@
   color: var(--muted);
 }
 /* A lone disclosure and its clock follow the words, so even a narrow card can use the whole line. */
-.cn-github--inline {
-  width: fit-content;
-}
 .cn-github--inline .cn-github__main {
   padding: 0;
   padding-inline-start: var(--space-1);
-  text-wrap: balance;
+}
+/* Parted from the words by a space, which a line of its own drops. */
+.cn-github__end > .cn-github__time {
+  margin-inline-start: 0;
 }
 .cn-github--inline .cn-github__mark {
   display: inline-flex;
@@ -91,9 +90,6 @@
   max-width: 100%;
 }
 /* Compact measures the clock and the mark from the text column, before the card's padding. */
-[data-look="compact"] .cn-github {
-  margin-inline: 0;
-}
 .cn-github__compact {
   margin-inline-start: calc(-1 * var(--action-clear));
   padding-inline-start: var(--action-clear);
@@ -116,7 +112,7 @@
   flex-wrap: wrap;
   gap: 4px 8px;
   margin-inline: var(--thread-indent, calc(16px + var(--name-face) + var(--space-3))) 12px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 18px;
   color: var(--faint);
 }
@@ -150,7 +146,7 @@ html:not([data-pointer]) .cn-line__toggle:focus-visible {
 /* The routine report an agent's message answers, unfolded under its name's line ("Ver relatório"). */
 .cn-report {
   padding: var(--msg-card-pad);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 20px;
   color: var(--ink2);
 }

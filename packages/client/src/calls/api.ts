@@ -4,11 +4,13 @@ import type {
   CallJoin,
   CallMediaState,
   CallMeetingCard,
+  CallPace,
   CallPresence,
   CallPreviewLang,
   CallRecapCard,
   CallRecordingView,
   CallStarted,
+  CallsAvailability,
   CallTranscriptItem,
   CallView,
   CallVoiceOption,
@@ -22,7 +24,7 @@ import type {
 /** The calls routes (ADR 0297), `/api/app/organizations/{orgId}/…`. */
 export interface CallsApi {
   /** Whether calls show at all in this workspace (the voice service is set up and on for it, and it is paying). */
-  available(orgId: string): Promise<{ available: boolean; recording?: boolean }>;
+  available(orgId: string): Promise<CallsAvailability>;
   /** Live calls in conversations I can read: the sidebar's rosters. */
   live(orgId: string): Promise<CallView[]>;
   /** Who is in a live call now; the call's channel only where I may see it (never a DM). */
@@ -41,14 +43,17 @@ export interface CallsApi {
   /** My microphone, camera and screen now, for the sidebars of people outside the call. */
   marks(orgId: string, callId: string, media: CallMediaState): Promise<void>;
   inviteAgent(orgId: string, callId: string, agentId: string): Promise<CallView>;
-  /** Rings a person into the call on every device of theirs (added to the channel first when I may add them). */
+  /**
+   * Rings a person into the call on every device of theirs (added to the channel first when I may add them). Someone
+   * outside a direct conversation joins its call as a guest (`CallsAvailability.guests`).
+   */
   invitePerson(orgId: string, callId: string, userId: string): Promise<CallView>;
   removeAgent(orgId: string, callId: string, agentId: string): Promise<CallView>;
   /** Stops an agent speaking in the call for everyone (it still listens and answers in the chat), or lets it speak. */
   quietAgent(orgId: string, callId: string, agentId: string, quiet: boolean): Promise<CallView>;
   /** Takes an agent's screen off the call for everyone, until someone asks to see it again. */
   stopAgentScreen(orgId: string, callId: string, agentId: string): Promise<CallView>;
-  /** Takes a person out of the call (owners and admins). */
+  /** Takes a person out of the call (owners and admins; a guest, anyone of the conversation). */
   removePerson(orgId: string, callId: string, userId: string): Promise<CallView>;
   /** Turns a person's microphone off for everyone (owners and admins); they turn it back on themselves. */
   mutePerson(orgId: string, callId: string, userId: string): Promise<CallView>;
@@ -75,15 +80,13 @@ export interface CallsApi {
   leaveMeeting(orgId: string, meetingId: string): Promise<CallMeetingCard>;
   /** Asks to join it once more, as a new meeting with a card of its own; only who sent it, until `againUntil`. */
   meetingAgain(orgId: string, meetingId: string): Promise<CallMeetingCard>;
-  /** Yes or no to something asked in the meeting (`asks`), once; only who sent Lodi there. */
-  decideMeetingAsk(orgId: string, meetingId: string, askId: string, yes: boolean): Promise<CallMeetingCard>;
   /** Shows one file to everyone in the meeting; null stops showing. */
   showInMeeting(orgId: string, meetingId: string, fileId: string | null): Promise<CallMeetingCard>;
   /** The person's answer to an invitation; one that no longer fits is refused with `meeting.invite_changed`. */
   answerMeetingInvite(orgId: string, inviteId: string, answer: MeetingInviteAnswer): Promise<MeetingInviteCard>;
   voices(orgId: string): Promise<CallVoiceOption[]>;
   /** The address of a voice's sample, for an `<audio>` (same origin on the web). */
-  voicePreviewUrl(orgId: string, voiceId: string, lang: CallPreviewLang): string;
+  voicePreviewUrl(orgId: string, voiceId: string, lang: CallPreviewLang, pace?: CallPace): string;
 }
 
 const org = (orgId: string) => `/api/app/organizations/${enc(orgId)}`;
@@ -93,7 +96,7 @@ export function createCallsApi(request: Requester, options: { base?: string } = 
   const call = (orgId: string, callId: string) => `${org(orgId)}/calls/${enc(callId)}`;
   const meeting = (orgId: string, meetingId: string) => `${org(orgId)}/meetings/${enc(meetingId)}`;
   return {
-    available: (orgId) => request<{ available: boolean; recording?: boolean }>(`${org(orgId)}/calls/available`),
+    available: (orgId) => request<CallsAvailability>(`${org(orgId)}/calls/available`),
     live: (orgId) => request<CallView[]>(`${org(orgId)}/calls/live`),
     presence: (orgId) => request<CallPresence[]>(`${org(orgId)}/calls/presence`),
     get: (orgId, callId) => request<CallView>(call(orgId, callId)),
@@ -131,13 +134,12 @@ export function createCallsApi(request: Requester, options: { base?: string } = 
       request<CallMeetingCard>(`${meeting(orgId, meetingId)}/leave`, { method: "POST" }),
     meetingAgain: (orgId, meetingId) =>
       request<CallMeetingCard>(`${meeting(orgId, meetingId)}/again`, { method: "POST" }),
-    decideMeetingAsk: (orgId, meetingId, askId, yes) =>
-      request<CallMeetingCard>(`${meeting(orgId, meetingId)}/asks/${enc(askId)}`, { json: { do: yes } }),
     showInMeeting: (orgId, meetingId, fileId) =>
       request<CallMeetingCard>(`${meeting(orgId, meetingId)}/file`, { method: "PUT", json: { fileId } }),
     answerMeetingInvite: (orgId, inviteId, answer) =>
       request<MeetingInviteCard>(`${org(orgId)}/meeting-invites/${enc(inviteId)}`, { json: { answer } }),
     voices: (orgId) => request<CallVoiceOption[]>(`${org(orgId)}/voices`),
-    voicePreviewUrl: (orgId, voiceId, lang) => `${base}${org(orgId)}/voices/${enc(voiceId)}/preview?lang=${lang}`,
+    voicePreviewUrl: (orgId, voiceId, lang, pace = "normal") =>
+      `${base}${org(orgId)}/voices/${enc(voiceId)}/preview?lang=${lang}&pace=${pace}`,
   };
 }

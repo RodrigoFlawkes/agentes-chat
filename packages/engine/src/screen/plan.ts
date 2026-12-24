@@ -1,4 +1,4 @@
-import type { ScreenKind } from "@agenteschat/adapters";
+import { hasSecretLabel, type ScreenKind } from "@agenteschat/adapters";
 import type { Judge } from "../judge";
 import { isPlatformCapError, platformCapWords } from "../platform-cap";
 import { type ConditionResult, checkCondition, findDismiss, findInPage } from "./checks";
@@ -64,6 +64,8 @@ export interface ScreenStep {
   /** `press` in a browser: how many times in a row (`MAX_PRESSES`), and the time between two of them. */
   count?: number;
   interval_ms?: number;
+  /** `click` in a browser: how long the button stays down (`HOLD_SECONDS`). */
+  hold_seconds?: number;
   secret?: string;
   /** `type_secret`: a Vault login's id (ADR 0144), typed instead of a named `secret`. */
   login?: string;
@@ -123,6 +125,7 @@ export function screenStepOf(v: unknown, verbs: readonly ScreenVerb[]): ScreenSt
   if (typeof s.seconds === "number") out.seconds = s.seconds;
   if (typeof s.count === "number") out.count = s.count;
   if (typeof s.interval_ms === "number") out.interval_ms = s.interval_ms;
+  if (typeof s.hold_seconds === "number") out.hold_seconds = s.hold_seconds;
   return out;
 }
 
@@ -137,6 +140,9 @@ export function actsBeforeOpening(steps: ScreenStep[]) {
   }
   return false;
 }
+
+/** How long a `click` step may keep the button down, in seconds (a button that must be held). */
+export const HOLD_SECONDS = { min: 1, max: 10 } as const;
 
 /** A key pressed again and again (a game, a list, a slider) goes in one step; the most one batch of commands holds. */
 export const MAX_PRESSES = 15;
@@ -206,7 +212,9 @@ export type ScreenAction =
   | { kind: "launch"; app: string }
   | { kind: "open_file"; path: string }
   | { kind: "back" }
-  | { kind: "click" | "double_click" | "right_click" | "hover" | "focus" | "check" | "uncheck"; at: ActTarget }
+  /** `holdMs`: the button stays down that long (a browser only). */
+  | { kind: "click"; at: ActTarget; holdMs?: number }
+  | { kind: "double_click" | "right_click" | "hover" | "focus" | "check" | "uncheck"; at: ActTarget }
   | { kind: "drag"; from: ActTarget; to: ActTarget }
   | { kind: "fill"; at: ActTarget; text: string }
   | { kind: "type"; text: string }
@@ -511,6 +519,15 @@ export async function runPlan(deps: PlanDeps, steps: ScreenStep[]): Promise<Plan
   };
 
   async function runStep(step: ScreenStep, report: StepReport, index: number) {
+    if ((step.do === "fill" || step.do === "type") && hasSecretLabel(step.text ?? "")) {
+      throw new Stop(
+        `\`[secret:…]\` is only a secret's label, not its value, so nothing was typed: ${
+          kind === "browser"
+            ? "browser_type_secret (or a `type_secret` step) types the value"
+            : "passwords aren't typed into desktop apps, a person signs in (desktop_ask_person)"
+        }`,
+      );
+    }
     switch (step.do) {
       case "open": {
         const app = step.app?.trim();
@@ -899,7 +916,11 @@ export async function runPlan(deps: PlanDeps, steps: ScreenStep[]): Promise<Plan
           use: "click",
           act: ([from, at]) => ({ kind: "drag", from: from as ActTarget, to: at as ActTarget }),
         };
-      case "click":
+      case "click": {
+        const { min, max } = HOLD_SECONDS;
+        const held = step.hold_seconds ? { holdMs: Math.min(max, Math.max(min, step.hold_seconds)) * 1000 } : {};
+        return one("click", (at) => ({ kind: "click", at, ...held }));
+      }
       case "double_click":
       case "right_click":
       case "hover":

@@ -205,3 +205,39 @@ test("a stopped run can be continued until its conversation is dropped", async (
   expect(continuableEnd(await runOf(f, id))).toBe(false);
   await expect(continueRun(f.jobDeps, f.owner.id, f.org.id, id)).rejects.toMatchObject({ code: "run.not_continuable" });
 });
+
+test("an answer cut off midway keeps its conversation as long as a stopped run", async () => {
+  f = await setup();
+  const seed = async (ageDays: number, meta: Record<string, unknown>) => {
+    const id = await seedRun(f, { status: "done", ageDays, transcript: FULL });
+    const reply = await insertMessage(f.db, {
+      orgId: f.org.id,
+      channelId: f.general.id,
+      threadId: (await runOf(f, id)).threadRootId,
+      author: { type: "agent", agentId: f.agent.id, runId: id, hop: 1 },
+      body: "half an answer",
+      meta,
+    });
+    await f.db.update(schema.agentRuns).set({ replyMessageId: reply.id }).where(eq(schema.agentRuns.id, id));
+    return id;
+  };
+  const past = RUN_TRANSCRIPT_KEPT_DAYS + 1;
+  const cut = { brainInterrupted: { text: "half an answer", continuable: true } };
+  const kept = [await seed(past, cut), await seed(past, { interrupted: { reason: "deploy", continuable: true } })];
+  const deleted = await seed(past, cut);
+  await f.db.update(schema.messages).set({ deletedAt: new Date() }).where(eq(schema.messages.agentRunId, deleted));
+  const gone = [
+    deleted,
+    await seed(past, {}),
+    await seed(past, { brainInterrupted: { text: "" } }),
+    await seed(past, { brainInterrupted: { text: "", continuable: true, continuedRunId: crypto.randomUUID() } }),
+    await seed(RUN_STOPPED_TRANSCRIPT_KEPT_DAYS + 1, cut),
+  ];
+  expect(await pruneEndedRunTranscripts(f.db)).toBe(gone.length);
+  for (const id of gone) expect((await runOf(f, id)).transcript).toEqual({ pruned: true });
+  for (const id of kept) expect((await runOf(f, id)).transcript).toEqual(FULL);
+  await expect(continueRun(f.jobDeps, f.owner.id, f.org.id, gone.at(-1) ?? "")).rejects.toMatchObject({
+    code: "run.not_continuable",
+  });
+  expect(await continueRun(f.jobDeps, f.owner.id, f.org.id, kept[0] ?? "")).toHaveProperty("runId");
+});

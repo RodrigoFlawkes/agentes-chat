@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { TEXT_RHYTHM } from "../../src/features/chat/logic";
+import { PAGE_TEXT_RHYTHM, TEXT_RHYTHM } from "../../src/features/chat/logic";
 import {
   quotedPassage,
   selectableText,
@@ -45,6 +45,15 @@ describe("Select text, in a sheet of its own", () => {
       "1.",
       "2.",
     ]);
+  });
+
+  test("a page's words keep a page's room between them, inside a closed block's words too", () => {
+    const gaps = selectWordsOf(
+      "## Resumo\nTrês decisões:\n- A capa\n- O preço\n\n<details><summary>Mais</summary>\n\n- Um\n- Dois\n\n</details>",
+      true,
+    ).paragraphs.map((p) => p.gap);
+    const page = PAGE_TEXT_RHYTHM;
+    expect(gaps).toEqual([0, page.underHeading, page.intoList, page.item, page.block, page.intoList, page.item]);
   });
 
   test("a list's items hang from their marks, their words in one column whatever the widest mark", () => {
