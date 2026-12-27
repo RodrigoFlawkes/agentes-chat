@@ -596,6 +596,8 @@ export {
   type PluginStatus,
   type PluginStep,
   pluginBusy,
+  pluginStopped,
+  resumesPlugin,
 } from "./plugins/types";
 export * from "./realtime/connection";
 export * from "./realtime/consults";

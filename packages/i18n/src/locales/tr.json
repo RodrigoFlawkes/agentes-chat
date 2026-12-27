@@ -19037,6 +19037,7 @@
       "viaHint": "Siteler o bilgisayarın konumunu görür. Onu bağlayan kişi bunu sayfasından kapatabilir.",
       "offline": "Ajanların interneti yok: {{name}} çevrimdışı",
       "stalled": "Ajanların interneti yok: {{name}} şu anda internetini paylaşmıyor",
+      "onlyEnded": "{{name}} kaldırıldı, bu yüzden ajanlar artık yalnızca onun internetini kullanmıyor.",
       "lenderStalled": "Şu anda internetini paylaşmıyor. Ajanların interneti yok.",
       "own": "Bu bilgisayarda internet yok. Ajanlar geri gelene kadar bekler."
     },

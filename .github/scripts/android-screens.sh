@@ -19,6 +19,8 @@ sleep 25
 adb shell settings put global hide_error_dialogs 1 > /dev/null 2>&1 || true
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
 adb install -r -g "$apk" > "$out/install.txt" 2>&1 || { cat "$out/install.txt"; exit 1; }
+# `-g` also grants drawing over other apps, with which Android lets the app open a screen at any time: nobody gave it.
+adb shell appops set "$pkg" SYSTEM_ALERT_WINDOW ignore
 adb shell settings put global window_animation_scale 1
 adb shell settings put global transition_animation_scale 1
 adb shell settings put global animator_duration_scale 1

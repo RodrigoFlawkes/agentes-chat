@@ -1292,7 +1292,11 @@ export type CallRing = {
  * `call.ringing` for every workspace the person has open (`publishPersonEvent`). A name of its own: an app that knows
  * only `call.ringing` would answer in the workspace on screen.
  */
-export type CallRingEvent = { type: "call.ring" } & CallRing;
+export type CallRingEvent = {
+  type: "call.ring";
+  /** As `notification.upserted`'s: false when they turned off such notifications in that workspace. The app still rings. */
+  alert: boolean;
+} & CallRing;
 
 /** That ring stopped, said once and only for a ring that was going. */
 export type CallRingOverEvent = {
@@ -1301,4 +1305,24 @@ export type CallRingOverEvent = {
   callId: string;
   orgId: string;
   reason: CallRingEndedEvent["reason"];
+};
+
+/**
+ * A notification that goes to the person's devices, told to the apps they have open in any workspace (`deliverPush`,
+ * ADR 0071): the words of its push, which an app with another workspace open can say as they are. A name of its own: as
+ * `notification.upserted` it would land in the inbox of the workspace on screen.
+ */
+export type NoticeElsewhereEvent = {
+  type: "notice.elsewhere";
+  orgId: string;
+  orgName: string;
+  notificationId: string;
+  /** When what queued it happened: a reminder is told again, a job tried twice isn't. */
+  at: string;
+  kind: string;
+  waiting: boolean;
+  title: string;
+  body: string;
+  /** The phone of theirs it is about: `device.in_use` has a Stop for it. */
+  phoneId?: string;
 };

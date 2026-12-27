@@ -336,7 +336,7 @@ test("nor does an Undo or a Redo put one back on Telegram with another person's 
 
   const mine = await routine();
   const takenOff = await agentEdits(bia.id, mine.id, { trigger: { type: "event", event: "issue.created" } });
-  await edit(bia.id, mine.id, { target: elsewhere });
+  await edit(f.owner.id, mine.id, { target: elsewhere });
   await expect(undoAgentAction(undoDeps, bia.id, f.org.id, takenOff)).rejects.toMatchObject(TAKE_OVER);
   expect(await write()).toBe(0);
   // Refused, it is still there for the routine's creator.
@@ -346,7 +346,7 @@ test("nor does an Undo or a Redo put one back on Telegram with another person's 
   const another = await onIssues(f.owner.id);
   const putOn = await agentEdits(f.owner.id, another.id, { trigger: TELEGRAM });
   await undoAgentAction(undoDeps, bia.id, f.org.id, putOn);
-  await edit(bia.id, another.id, { target: elsewhere });
+  await edit(f.owner.id, another.id, { target: elsewhere });
   await expect(redoAgentAction(undoDeps, bia.id, f.org.id, putOn)).rejects.toMatchObject(TAKE_OVER);
   expect(await write()).toBe(1);
   await redoAgentAction(undoDeps, f.owner.id, f.org.id, putOn);

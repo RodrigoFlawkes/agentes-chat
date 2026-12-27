@@ -1563,7 +1563,10 @@ export function createToolGateway(deps: {
   async function creatorDecides(ctx: ToolContext, authority: RunAuthority | null) {
     if (authority?.kind !== "routine" || !authority.brief || !UUID.test(authority.brief.routineId)) return false;
     const row = await routineOf(ctx, authority.brief);
-    return row?.creator ? decidesAgentApprovals(ctx.db, ctx.orgId, row.creator, row.owner) : false;
+    if (!row?.creator || !(await decidesAgentApprovals(ctx.db, ctx.orgId, row.creator, row.owner))) return false;
+    // A widget's change request runs as its asker: the routine's creator doesn't decide for them.
+    const runsAs = authority.brief.creatorUserId;
+    return !runsAs || runsAs === row.creator || decidesAgentApprovals(ctx.db, ctx.orgId, runsAs, row.owner);
   }
 
   /** The messages a run read after its trigger, as they joined it (between steps or live: `steeredMessageIds`). */

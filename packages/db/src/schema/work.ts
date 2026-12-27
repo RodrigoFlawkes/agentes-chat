@@ -124,7 +124,8 @@ export const issues = pgTable(
     parentIssueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: "set null" }),
     /**
      * "Depois de": this task waits on that one. When it is done, or its PR merges, this task's first agent starts on
-     * it, asked in the name of `afterBy` (the person who set the order, or the one an agent set it for).
+     * it, asked in the name of `afterBy` (the person who set the order or last changed what it asks, or the one an agent
+     * did it for; null: it doesn't start by itself).
      */
     afterIssueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: "set null" }),
     afterBy: text(),

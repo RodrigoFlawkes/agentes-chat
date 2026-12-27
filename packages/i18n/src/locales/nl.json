@@ -19175,6 +19175,7 @@
       "viaHint": "Websites zien de locatie van die computer. Wie hem heeft verbonden, kan het op zijn pagina uitzetten.",
       "offline": "Agents hebben geen internet: {{name}} is offline",
       "stalled": "Agents hebben geen internet: {{name}} deelt zijn internet nu niet",
+      "onlyEnded": "{{name}} is verwijderd, dus agents gebruiken niet langer alleen dat internet.",
       "lenderStalled": "Deelt zijn internet nu niet. De agents hebben geen internet.",
       "own": "Geen internet op deze computer. De agents wachten tot het terug is."
     },

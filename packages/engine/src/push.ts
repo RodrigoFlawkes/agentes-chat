@@ -3,6 +3,7 @@ import {
   type Presence,
   PUSH_FROM_LIMITS,
   PUSH_WORKSPACE_MAX,
+  type PubSub,
   PushError,
   type PushFrom,
   type PushMessage,
@@ -33,6 +34,7 @@ import {
 import { approvalTitleIn, approvalWordingOn } from "./approval-wording";
 import { PHONE_CALLS_SINCE, phoneJoinsCalls, phoneRingsAlone, RING_MS } from "./calls/types";
 import { errorNumber } from "./errors";
+import { type NoticeElsewhereEvent, publishPersonEvent } from "./events";
 import { machineNameIn } from "./machine-names";
 import { mediaOf } from "./media";
 import { voiceOf } from "./message-preview";
@@ -41,7 +43,7 @@ import type { NotificationActor, NotificationLatest, NotificationSource } from "
 import { enqueue } from "./outbox";
 import { type PushLocale, type PushTextInput, pushLocale, renderPush } from "./push-messages";
 import { routinePlanWaits, routineRunsOpen } from "./routine-plan-waits";
-import { accountClosed } from "./standing";
+import { accountClosed, accountInUse, readRefusal, STANDING_COLUMNS } from "./standing";
 import { isPersonalWorkspace } from "./workspace-mode";
 
 const {
@@ -207,8 +209,8 @@ export function pushWorthy(
 
 /**
  * A row the person wants on their devices now (their choices, read by the caller when it has them) enqueues
- * `push.send` once per `dedupeKey`, when they have a phone or a browser registered: `notify` for a group's first
- * event, and a reminder or a snooze's wake under keys of their own.
+ * `push.send` once per `dedupeKey`, when they have a phone or a browser registered or are in another workspace too:
+ * `notify` for a group's first event, and a reminder or a snooze's wake under keys of their own.
  */
 export async function enqueuePush(
   db: Database,
@@ -223,12 +225,13 @@ export async function enqueuePush(
     .from(pushDevices)
     .where(eq(pushDevices.userId, row.userId))
     .limit(1);
-  if (!device) return false;
+  // With no device, the apps they have open in another workspace still tell it (`deliverPush`), a ring by its own event.
+  if (!device && (row.kind === "call_incoming" || !(await inAnotherWorkspace(db, row.orgId, row.userId)))) return false;
   const ring = row.kind === "call_missed" ? await ringMissed(db, row) : undefined;
   await enqueue(db, {
     orgId: row.orgId,
     kind: "push.send",
-    payload: { notificationId: row.id, line: ring?.id },
+    payload: { notificationId: row.id, line: ring?.id, at: row.updatedAt.toISOString() },
     dedupeKey,
     runAt: pushRunAt(row, now),
     maxAttempts: 4,
@@ -436,6 +439,8 @@ export interface PushDeps {
   push?: PushSender | null;
   /** Browsers (Web Push, ADR 0071); absent = no browser push. */
   webPush?: WebPushSender | null;
+  /** Tells the person's open apps too, whichever workspace they show (`notice.elsewhere`); absent = devices only. */
+  pubsub?: PubSub;
   /** Who has the app open: a push not waiting on them holds `PUSH_ACTIVE_DELAY_MS` (ADR 0071 §7). */
   presence?: Pick<Presence, "online"> | null;
   /**
@@ -574,20 +579,36 @@ export function pushFrom(
 
 const withFrom = (from: PushFrom | null) => (from ? { from } : {});
 
-/**
- * The workspace a push names (ADR 0071, addendum of 2026-12-23) and whether the person is in another one on this
- * server: with only one, its name would say nothing on each notification, unless the device is signed in to another
- * account or server too (`push_devices.elsewhere`).
- */
-async function workspaceOf(db: Database, orgId: string, userId: string) {
-  const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId));
+/** Whether the person is in a workspace of this server besides this one. */
+async function inAnotherWorkspace(db: Database, orgId: string, userId: string): Promise<boolean> {
   const [other] = await db
     .select({ orgId: organizationMembers.orgId })
     .from(organizationMembers)
     .where(and(eq(organizationMembers.userId, userId), ne(organizationMembers.orgId, orgId)))
     .limit(1);
-  const name = org?.name.replace(/\s+/g, " ").trim();
-  return { name: name ? cut(name, PUSH_WORKSPACE_MAX) : null, several: other !== undefined };
+  return other !== undefined;
+}
+
+/**
+ * The workspace a push names (ADR 0071, addendum of 2026-12-23) and whether the person is in another one on this
+ * server: with only one, its name would say nothing on each notification, unless the device is signed in to another
+ * account or server too (`push_devices.elsewhere`). Null when the person can't read it now: they are no longer in it, it
+ * is suspended, or their account is blocked or closed.
+ */
+async function workspaceOf(db: Database, orgId: string, userId: string) {
+  const [org] = await db
+    .select({ name: organizations.name, standing: STANDING_COLUMNS, locale: users.locale })
+    .from(organizationMembers)
+    .innerJoin(organizations, eq(organizations.id, organizationMembers.orgId))
+    .innerJoin(users, eq(users.id, organizationMembers.userId))
+    .where(and(eq(organizationMembers.orgId, orgId), eq(organizationMembers.userId, userId), accountInUse));
+  if (!org || readRefusal(org.standing)) return null;
+  const name = org.name.replace(/\s+/g, " ").trim();
+  return {
+    name: name ? cut(name, PUSH_WORKSPACE_MAX) : null,
+    several: await inAnotherWorkspace(db, orgId, userId),
+    locale: org.locale,
+  };
 }
 
 /**
@@ -771,6 +792,68 @@ async function missedBehind(db: Database, ring: NotificationRow, phones: { id: s
   });
 }
 
+/** What a push says, the same for every device: `renderPush` puts it in each one's language. */
+async function pushWords(db: Database, row: NotificationRow, stalled: Awaited<ReturnType<typeof stalledRoutines>>) {
+  const source = row.source as NotificationSource;
+  const latest = row.latest as NotificationLatest;
+  const actor = row.actors[0];
+  const { name, image } = await actorOf(db, row.orgId, actor);
+  let highRisk = false;
+  if (row.kind === "approval" && source.approvalId) {
+    const [approval] = await db
+      .select({
+        tool: approvals.tool,
+        scope: approvals.scope,
+        toolPrefix: connectorConnections.toolPrefix,
+        connector: connectorConnections.connector,
+      })
+      .from(approvals)
+      .leftJoin(connectorConnections, eq(connectorConnections.id, approvals.connectionId))
+      .where(and(eq(approvals.orgId, row.orgId), eq(approvals.id, source.approvalId)));
+    // A server connected by address with no stored prefix keeps its whole name: it errs towards high risk.
+    const prefix = approval?.toolPrefix ?? (approval?.connector?.startsWith("custom") ? null : approval?.connector);
+    highRisk = approval ? approvalIsHighRisk({ ...approval, prefix }) : true;
+  }
+  // What is asked, in each device's language. Not for a title the notification keeps none of (a confidential thread).
+  // `approvals.ts` imports this file's callers: imported here at load, modules on that loop run before their imports.
+  const asked =
+    row.kind === "approval" && source.approvalId && latest.title && approvalWordingOn()
+      ? await (await import("./approvals")).getApproval(db, row.userId, row.orgId, source.approvalId).catch(() => null)
+      : null;
+  const personal = await isPersonalWorkspace(db, row.orgId);
+  const computer = stalled?.machine;
+  const text: PushTextInput = {
+    kind: row.kind,
+    waiting: row.waiting,
+    actorName: name,
+    actorType: actor?.type ?? null,
+    label: source.label,
+    title: latest.title,
+    text: pushQuote(latest),
+    onBehalfOf: latest.onBehalfOf ?? null,
+    standIn: pushStandIn(latest),
+    // The English of a body the server wrote: an English device reads it as the apps would.
+    serverText: latest.meta?.bodyCode ? (latest.text ?? null) : null,
+    media: await sentMediaOf(db, row.orgId, row.kind, source, latest),
+    suggestedBy: latest.suggestedBy ?? null,
+    highRisk,
+    titleIn: asked ? (locale) => approvalTitleIn(locale, asked) : null,
+    routine: latest.origin?.kind === "routine" ? latest.origin.routineName : null,
+    screen: source.screen ?? null,
+    reminder: latest.reminder === true,
+    still: latest.still ?? null,
+    status: latest.statusTo ?? null,
+    percent: latest.percent ?? null,
+    reason: typeof latest.reason === "string" ? latest.reason : null,
+    // Read once for every device: only the words change (ADR 0159), never who is told or when.
+    personal,
+    routines: stalled?.count ?? (row.kind === "routine_waiting_plan" ? row.count : null),
+    overdue: Boolean(latest.resetsAt),
+    computerIn: computer ? (locale) => machineNameIn(computer, computer.orgName, locale, personal) : null,
+  };
+  return { text, actor, image };
+}
+
 /**
  * Sends the push of one notification to every device of its person, unless
  * it was read, done or snoozed meanwhile: phones through `push` (one call),
@@ -784,7 +867,10 @@ async function missedBehind(db: Database, ring: NotificationRow, phones: { id: s
  * Throws (so the outbox tries again) only when no device took it and every
  * failure can be retried, so a retry never pushes a device twice; a failed
  * phone request that can't be retried, with nothing sent, also throws (the
- * job fails, as before browsers). Without senders it does nothing.
+ * job fails, as before browsers).
+ *
+ * Someone in more than one workspace also hears it in the apps they have open, once (`notice.elsewhere`): the one that
+ * shows another workspace says it. Nothing goes anywhere once the person can't read the workspace (`workspaceOf`).
  *
  * A call that rings goes to the phones again every `RING_AGAIN_MS` (`ring`: which time this is), each push replacing
  * the last one there, until its row is done (answered, declined, missed or ended anywhere) or the ring is over. A
@@ -794,14 +880,16 @@ async function missedBehind(db: Database, ring: NotificationRow, phones: { id: s
  * (`only`, devices' ids).
  *
  * A missed call takes the place of the ring it was written for (`line`, that ring's id), never of a newer one.
+ *
+ * `at`: the row's time when this was queued, which names the notice: a reply merged in before a retry changes the row's.
  */
 export async function deliverPush(
   deps: PushDeps,
   notificationId: string,
-  options: { held?: boolean; ring?: number; only?: string[]; line?: string } = {},
+  options: { held?: boolean; ring?: number; only?: string[]; line?: string; at?: string } = {},
 ): Promise<PushDelivery> {
   const none: PushDelivery = { sent: 0, removed: 0, failed: 0 };
-  if (!deps.push && !deps.webPush) return none;
+  if (!deps.push && !deps.webPush && !deps.pubsub) return none;
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const [row] = await db.select().from(notifications).where(eq(notifications.id, notificationId));
@@ -813,6 +901,8 @@ export async function deliverPush(
   const stalled = row.kind === "routine_stalled" ? await stalledRoutines(db, row) : null;
   if (stalled?.quiet) return none;
   if (row.kind === "routine_waiting_plan" && !(await planPushDue(db, row, now))) return none;
+  const workspace = await workspaceOf(db, row.orgId, row.userId);
+  if (!workspace) return none;
   const targets = await pushTargets(db, row.userId, now);
   // A browser whose session is over hears nothing more (ADR 0071); signing in there again subscribes it anew.
   if (targets.ended.length > 0) {
@@ -820,6 +910,25 @@ export async function deliverPush(
       .delete(pushDevices)
       .where(and(eq(pushDevices.userId, row.userId), inArray(pushDevices.token, targets.ended)));
   }
+  // Before the devices: held for them, it is news now to an app with another workspace open. A ring has `call.ring`.
+  const first = !options.held && !options.ring && !options.only && ringEnds === null;
+  const words = first && deps.pubsub && workspace.several ? await pushWords(db, row, stalled) : null;
+  if (words) {
+    const devices = [...targets.phones, ...targets.browsers].map((d) => d.locale);
+    const { phoneId } = row.source as NotificationSource;
+    await publishPersonEvent(deps.pubsub, row.userId, {
+      type: "notice.elsewhere",
+      orgId: row.orgId,
+      orgName: workspace.name ?? "",
+      notificationId: row.id,
+      at: options.at ?? row.updatedAt.toISOString(),
+      kind: row.kind,
+      waiting: row.waiting,
+      ...renderPush(pushLocale(workspace.locale, ...devices), words.text),
+      ...(phoneId ? { phoneId } : {}),
+    } satisfies NoticeElsewhereEvent);
+  }
+
   // A ring on a phone too old to join the call would open a call it can't answer: its other devices ring instead.
   const phones = deps.push
     ? targets.phones.filter((d) => {
@@ -859,31 +968,7 @@ export async function deliverPush(
   }
 
   const source = row.source as NotificationSource;
-  const latest = row.latest as NotificationLatest;
-  const actor = row.actors[0];
-  const { name, image } = await actorOf(db, row.orgId, actor);
-  let highRisk = false;
-  if (row.kind === "approval" && source.approvalId) {
-    const [approval] = await db
-      .select({
-        tool: approvals.tool,
-        scope: approvals.scope,
-        toolPrefix: connectorConnections.toolPrefix,
-        connector: connectorConnections.connector,
-      })
-      .from(approvals)
-      .leftJoin(connectorConnections, eq(connectorConnections.id, approvals.connectionId))
-      .where(and(eq(approvals.orgId, row.orgId), eq(approvals.id, source.approvalId)));
-    // A server connected by address with no stored prefix keeps its whole name: it errs towards high risk.
-    const prefix = approval?.toolPrefix ?? (approval?.connector?.startsWith("custom") ? null : approval?.connector);
-    highRisk = approval ? approvalIsHighRisk({ ...approval, prefix }) : true;
-  }
-  // What is asked, in each device's language. Not for a title the notification keeps none of (a confidential thread).
-  // `approvals.ts` imports this file's callers: imported here at load, modules on that loop run before their imports.
-  const asked =
-    row.kind === "approval" && source.approvalId && latest.title && approvalWordingOn()
-      ? await (await import("./approvals")).getApproval(db, row.userId, row.orgId, source.approvalId).catch(() => null)
-      : null;
+  const { text, actor, image } = words ?? (await pushWords(db, row, stalled));
   const data: Record<string, unknown> = { orgId: row.orgId, kind: row.kind, notificationId: row.id };
   if (deps.server) data.server = deps.server;
   // Whose it is: a phone or browser signed in to this server with several accounts opens it as theirs (ADR 0183).
@@ -891,40 +976,8 @@ export async function deliverPush(
   for (const key of PUSH_PLACE_KEYS) {
     if (source[key] != null && source[key] !== "") data[key] = String(source[key]);
   }
-  const personal = await isPersonalWorkspace(db, row.orgId);
-  const workspace = await workspaceOf(db, row.orgId, row.userId);
   const workspaceOn = (d: { elsewhere: boolean }) =>
     workspace.name && (workspace.several || d.elsewhere) ? { workspace: workspace.name } : {};
-  const computer = stalled?.machine;
-  const text: PushTextInput = {
-    kind: row.kind,
-    waiting: row.waiting,
-    actorName: name,
-    actorType: actor?.type ?? null,
-    label: source.label,
-    title: latest.title,
-    text: pushQuote(latest),
-    onBehalfOf: latest.onBehalfOf ?? null,
-    standIn: pushStandIn(latest),
-    // The English of a body the server wrote: an English device reads it as the apps would.
-    serverText: latest.meta?.bodyCode ? (latest.text ?? null) : null,
-    media: await sentMediaOf(db, row.orgId, row.kind, source, latest),
-    suggestedBy: latest.suggestedBy ?? null,
-    highRisk,
-    titleIn: asked ? (locale) => approvalTitleIn(locale, asked) : null,
-    routine: latest.origin?.kind === "routine" ? latest.origin.routineName : null,
-    screen: source.screen ?? null,
-    reminder: latest.reminder === true,
-    still: latest.still ?? null,
-    status: latest.statusTo ?? null,
-    percent: latest.percent ?? null,
-    reason: typeof latest.reason === "string" ? latest.reason : null,
-    // Read once for every device: only the words change (ADR 0159), never who is told or when.
-    personal,
-    routines: stalled?.count ?? (row.kind === "routine_waiting_plan" ? row.count : null),
-    overdue: Boolean(latest.resetsAt),
-    computerIn: computer ? (locale) => machineNameIn(computer, computer.orgName, locale, personal) : null,
-  };
 
   let sent = 0;
   const gone: string[] = [];

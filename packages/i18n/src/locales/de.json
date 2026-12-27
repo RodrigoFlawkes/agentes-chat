@@ -19112,6 +19112,7 @@
       "viaHint": "Websites sehen den Standort dieses Computers. Wer ihn verbunden hat, kann das auf seiner Seite ausschalten.",
       "offline": "Agenten haben kein Internet: {{name}} ist offline",
       "stalled": "Agenten haben kein Internet: {{name}} teilt sein Internet gerade nicht",
+      "onlyEnded": "{{name}} wurde entfernt. Agenten nutzen nicht mehr nur seine Internetverbindung.",
       "lenderStalled": "Teilt sein Internet gerade nicht. Die Agenten haben kein Internet.",
       "own": "Kein Internet auf diesem Computer. Die Agenten warten, bis es zurück ist."
     },

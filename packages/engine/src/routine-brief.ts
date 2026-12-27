@@ -86,9 +86,11 @@ export interface RoutineBrief {
   dueAt: string;
   /**
    * A widget's refresh (ADR 0135 §4–§5): the routine redoes this widget in place and speaks only through
-   * `update_widget`, never in a conversation.
+   * `update_widget`, never in a conversation. `mixed`: someone else than who it runs as wrote part of what it asks, so
+   * it acts for nobody (`mixedWidget`). `prompt` and `alert` (null: off): its words as it fired, which it keeps
+   * following when someone else's come in meanwhile.
    */
-  widget?: { widgetId: string; dashboardId: string };
+  widget?: { widgetId: string; dashboardId: string; mixed?: true; prompt?: string; alert?: string | null };
   /**
    * The right hand's only (ADR 0137 §11): whose AI this firing thinks with, picked as it fired of the people who set
    * the work up (`rightHandWorkAi`); null: the workspace's, for nobody. Absent: nothing picked.
@@ -138,7 +140,15 @@ export function routineBriefOf(meta: Record<string, unknown> | null | undefined)
 function widgetOf(raw: unknown): Pick<RoutineBrief, "widget"> {
   const w = raw as Partial<NonNullable<RoutineBrief["widget"]>> | undefined;
   if (!w || typeof w !== "object" || typeof w.widgetId !== "string" || typeof w.dashboardId !== "string") return {};
-  return { widget: { widgetId: w.widgetId, dashboardId: w.dashboardId } };
+  return {
+    widget: {
+      widgetId: w.widgetId,
+      dashboardId: w.dashboardId,
+      ...(w.mixed === true ? { mixed: true as const } : {}),
+      ...(typeof w.prompt === "string" ? { prompt: w.prompt } : {}),
+      ...(typeof w.alert === "string" || w.alert === null ? { alert: w.alert } : {}),
+    },
+  };
 }
 
 export const ROUTINE_ROOM_PREFIX = "routine|";

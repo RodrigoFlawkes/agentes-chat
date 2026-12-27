@@ -20041,6 +20041,7 @@ export const ptBR = {
       viaHint: "Os sites veem a localização desse computador. Quem o conectou pode desligar na página dele.",
       offline: "Agentes sem internet: {{name}} está offline",
       stalled: "Agentes sem internet: {{name}} não está compartilhando a internet agora",
+      onlyEnded: "{{name}} foi removido, então os agentes não usam mais só a internet dele.",
       lenderStalled: "Não está compartilhando a internet agora. Os agentes estão sem internet.",
       own: "Sem internet neste computador. Os agentes esperam até ela voltar.",
     },

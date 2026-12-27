@@ -2,12 +2,20 @@ import { and, type Database, eq, inArray, isNotNull, isNull, like, ne, not, sche
 import { getAgent } from "./agents";
 import { namesLabel, namesOf } from "./approvals";
 import { canTalkTo, speakerFor } from "./audience";
-import { accountablePerson, fedByWebhook, type RunAuthority, runChain, steeredByOthers } from "./authority";
+import {
+  accountablePerson,
+  actsForNobody,
+  type RunAuthority,
+  runAuthorityById,
+  runChain,
+  steeredByOthers,
+} from "./authority";
 import { exposedToolName } from "./connectors/catalog";
 import { auditLabel } from "./connectors/personal";
 import { getMembership } from "./organizations";
 import { routineCreatorOf } from "./requester";
 import { isRightHandId, rightHandReader } from "./right-hand";
+import { outsideText } from "./tools/run-policy";
 import type { ToolContext } from "./tools/types";
 import { vaultPersonOfRun } from "./vault/access";
 
@@ -45,11 +53,11 @@ export async function ownerApprovers(
 }
 
 /**
- * The person a run answers for: who asked, else a routine's creator (as the gateway asks them), except where a webhook's
- * calls feed it (`fedByWebhook`).
+ * The person a run answers for: who asked, else a routine's creator (as the gateway asks them), except where it acts for
+ * nobody (`actsForNobody`).
  */
 const personOfRun = (authority: RunAuthority | null) =>
-  authority && !fedByWebhook(authority) ? (accountablePerson(authority) ?? routineCreatorOf(authority)) : null;
+  authority && !actsForNobody(authority) ? (accountablePerson(authority) ?? routineCreatorOf(authority)) : null;
 
 type RunRef = Pick<ToolContext, "db" | "orgId" | "agentId" | "runId">;
 
@@ -86,6 +94,16 @@ export async function othersSpoke(db: Database, orgId: string, personId: string,
     )
     .limit(1);
   return Boolean(answered);
+}
+
+/**
+ * Whether what a run writes down to be asked again later is `personId`'s alone: they asked it, or set up the routine
+ * behind it, and no one else's words reached it (`othersSpoke`, `outsideText`).
+ */
+export async function onlyTheirWords(run: Pick<ToolContext, "db" | "orgId" | "runId">, personId: string) {
+  const authority = await runAuthorityById(run.db, run.orgId, run.runId);
+  const person = authority.personId ?? (outsideText(authority) ? null : routineCreatorOf(authority));
+  return person === personId && !(await othersSpoke(run.db, run.orgId, personId, run.runId));
 }
 
 export const ownerOnlyPerson = async (ctx: RunRef) => (await ownerOnlyUse(ctx)).person;

@@ -1673,6 +1673,12 @@ export async function updateIssue(
         data: { artifactIds: removed, files },
       });
   }
+  const agentsNow = assignees && agentsOf(assignees).join() !== agentsOf(had).join();
+  const asksElse =
+    set.title !== undefined || set.description !== undefined || set.criteria !== undefined || added.length > 0;
+  // It starts by itself as a person's own request, so only on words and an agent that person chose.
+  if (current.afterIssueId && set.afterIssueId === undefined && (asksElse || agentsNow))
+    set.afterBy = await orderedFor(db, actor, orgId);
   const { row, ended } = await db.transaction(async (tx) => {
     const [updated] = await tx.update(issues).set(set).where(eq(issues.id, current.id)).returning();
     if (!updated) throw new NotFoundError("Issue not found");
@@ -1956,9 +1962,14 @@ export async function commentIssue(
     uploaded.map((f) => f.id),
   );
   const linked = [...issue.artifactIds, ...files.map((f) => f.id).filter((id) => !issue.artifactIds.includes(id))];
+  const adds = linked.length > issue.artifactIds.length;
   await deps.db
     .update(issues)
-    .set({ updatedAt: new Date(), ...(files.length ? { artifactIds: linked } : {}) })
+    .set({
+      updatedAt: new Date(),
+      ...(files.length ? { artifactIds: linked } : {}),
+      ...(adds && issue.afterIssueId ? { afterBy: await orderedFor(deps.db, actor, orgId) } : {}),
+    })
     .where(eq(issues.id, issue.id));
   await linkRun(deps, actor, issue);
   return {
@@ -2026,6 +2037,17 @@ export async function announceTaskConversation(deps: IssueDeps, orgId: string, m
     .where(and(eq(issues.orgId, orgId), eq(issues.conversationChannelId, message.channelId)));
   if (!issue) return;
   const files = fileIdsOf(message.meta).filter((id) => !issue.artifactIds.includes(id));
+  const by: IssueActor | null =
+    message.authorType === "person" && message.authorUserId
+      ? { type: "person", userId: message.authorUserId }
+      : message.authorAgentId
+        ? {
+            type: "agent",
+            agentId: message.authorAgentId,
+            channelId: message.channelId,
+            runId: message.agentRunId ?? undefined,
+          }
+        : null;
   const row = files.length
     ? ((
         await deps.db
@@ -2034,6 +2056,8 @@ export async function announceTaskConversation(deps: IssueDeps, orgId: string, m
           .set({
             artifactIds: sql`${issues.artifactIds} || array(select x from unnest(${`{${files.join(",")}}`}::uuid[]) x
               where not x = any(${issues.artifactIds}))`,
+            // The files are part of what it asks (`updateIssue`).
+            ...(issue.afterIssueId ? { afterBy: by && (await orderedFor(deps.db, by, orgId)) } : {}),
           })
           .where(eq(issues.id, issue.id))
           .returning()
@@ -2108,7 +2132,10 @@ async function waitedOn(db: Database, actor: IssueActor, orgId: string, issueId:
   return after;
 }
 
-/** Whose name a waiting task's start goes in: the person who set the order, or the person behind the agent's run. */
+/**
+ * Whose name a waiting task's start goes in: the person who set the order or changed what it asks, or the person behind
+ * the agent's run. Null, nobody's: it doesn't start by itself.
+ */
 async function orderedFor(db: Database, actor: IssueActor, orgId: string) {
   if (actor.type === "person") return actor.userId;
   return actor.runId ? ((await runAuthorityById(db, orgId, actor.runId).catch(() => null))?.personId ?? null) : null;
@@ -2380,8 +2407,9 @@ export async function queueAfterMerged(tx: Executor, orgId: string, url: string)
 
 /**
  * The tasks waiting on `doneId` that nobody started yet ("Depois de"): each one's first agent starts on it in its own
- * conversation, as "Pedir à Ada" does, asked in the name of whoever set the order. One with no agent, nobody to ask
- * for, or an agent that person may no longer talk to stays as it is: its card still offers Começar agora.
+ * conversation, as "Pedir à Ada" does, asked in the name of whoever set the order or last changed what it asks since
+ * (`updateIssue`, files added in its conversation too). One with no agent, nobody to ask for, or an agent that person
+ * may no longer talk to stays as it is: its card still offers Começar agora.
  */
 export async function startWaitingTasks(deps: IssueDeps, orgId: string, doneId: string) {
   const waiting = await deps.db
@@ -2391,7 +2419,7 @@ export async function startWaitingTasks(deps: IssueDeps, orgId: string, doneId: 
   let started = 0;
   for (const w of waiting) {
     const agent = (await assigneesOfIssue(deps.db, w.id)).find((a) => a.type === "agent");
-    const by = w.afterBy ?? (w.createdByType === "person" ? w.createdById : null);
+    const by = w.afterBy;
     if (!agent || !by || (await wasAsked(deps.db, w.id))) continue;
     const ok = await askAgentToImplement(deps, by, orgId, w.id, agent.id, undefined, true).then(
       () => true,

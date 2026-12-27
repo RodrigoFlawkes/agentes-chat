@@ -332,6 +332,8 @@ export const keys = {
   browserProfiles: (orgId: string) => ["org", orgId, "browser", "profiles"] as const,
   /** Under the devices list: `devices.changed` reads it again too. */
   agentProxies: (orgId: string) => ["org", orgId, "machines", "devices", "proxies"] as const,
+  agentProxyCheck: (orgId: string, machineId: string | null, savedAt: string | undefined) =>
+    ["org", orgId, "machines", "devices", "proxies", "check", machineId, savedAt] as const,
   /** The workspace's own domain for its agents' email (ADR 0333). */
   emailDomain: (orgId: string) => ["org", orgId, "email", "domain"] as const,
   /** Plugins (ADR 0280): the catalog, the workspace's installs (the prefix `plugins.changed` refreshes) and one. */

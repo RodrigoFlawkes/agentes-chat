@@ -794,7 +794,9 @@ test("another editor's words never spend the creator's plan: a change asks, and 
   await refreshWidgetNow(dash, bia.id, fx.org.id, made.id);
   expect(await build()).toMatchObject({ pick: caio.id, account: CAIOS });
   await end();
-  // A person who no longer sees its board pays for none of it: the board turns private to Bia, the routine's creator.
+  expect((await fx.db.select().from(schema.routines))[0]?.createdByUserId).toBe(caio.id);
+  // A person who no longer sees its board pays for none of it: the board turns private to Bia, who took its routine over.
+  await fx.db.update(schema.routines).set({ createdByUserId: bia.id });
   await fx.db
     .update(schema.dashboards)
     .set({ audience: "private", ownerUserId: bia.id })

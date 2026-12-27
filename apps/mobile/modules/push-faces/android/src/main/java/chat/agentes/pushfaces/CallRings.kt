@@ -23,11 +23,13 @@ import android.os.Looper
 import android.os.Parcelable
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import chat.agentes.callservice.CallService
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.notifications.model.NotificationAction
 import expo.modules.notifications.notifications.model.NotificationRequest
@@ -53,6 +55,10 @@ import expo.modules.notifications.notifications.model.Notification as ExpoNotifi
  */
 internal object CallRings {
   const val CHANNEL = "calls_ring"
+
+  /** Where a call's page comes back from (`comeBack`): full screen takes a channel that matters, this one without a sound. */
+  private const val BACK_CHANNEL = "calls_back"
+  private const val BACK_MS = 5_000L
 
   /** The channel the app makes for calls pushed again and again (`ensureCallsChannel`), and its sound there. */
   private const val OLD_CHANNEL = "calls"
@@ -412,6 +418,47 @@ internal object CallRings {
     val ring = mapOf("ringId" to ringId, "callId" to body.optString("callId"), "orgId" to body.optString("orgId"))
     tellApp?.invoke(ring)
   }
+
+  /**
+   * Has Android open `page` behind the lock. It refuses an app that starts one itself as it goes out of sight, also one
+   * still in view for the half second after the launcher says the person goes home, but opens what a notification asks
+   * for full screen while the phone is locked. This one makes no sound, and goes as the page is back (`cameBack`).
+   * False where that isn't sure: the phone gives the app no full screen, the person turned this channel down, or Do Not
+   * Disturb is on, which lets some calls through and never says which.
+   */
+  @RequiresApi(Build.VERSION_CODES.O)
+  fun comeBack(context: Context, page: Intent, from: Sender): Boolean {
+    if (!asksFullScreen(context) || fullScreenHeld(context)) return false
+    val ongoing = context.getString(androidx.core.R.string.call_notification_ongoing_text)
+    val channel = NotificationChannel(BACK_CHANNEL, ongoing, NotificationManager.IMPORTANCE_HIGH)
+    channel.setSound(null, null)
+    channel.enableVibration(false)
+    notices(context).createNotificationChannel(channel)
+    val kept = notices(context).getNotificationChannel(BACK_CHANNEL) ?: return false
+    if (kept.importance < NotificationManager.IMPORTANCE_HIGH) return false
+    val asked = Intent(page).setAction(BACK_CHANNEL)
+    val back = PendingIntent.getActivity(context, 0, asked, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    notices(context).notify(
+      BACK_CHANNEL,
+      0,
+      Notification.Builder(context, BACK_CHANNEL)
+        .setSmallIcon(CallService.smallIcon(context))
+        .setContentTitle(from.name)
+        .setContentText(ongoing)
+        .setCategory(Notification.CATEGORY_CALL)
+        .setVisibility(hiddenWhenLocked(context) ?: Notification.VISIBILITY_PUBLIC)
+        .setGroup(BACK_CHANNEL)
+        .setTimeoutAfter(BACK_MS)
+        .setFullScreenIntent(back, true)
+        .build(),
+    )
+    return kept.canBypassDnd() || notices(context).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+  }
+
+  /** The page as Android opened it, not as it started itself: a home screen may still come over that one. */
+  fun isComeBack(page: Intent) = page.action == BACK_CHANNEL
+
+  fun cameBack(context: Context) = notices(context).cancel(BACK_CHANNEL, 0)
 
   // ── The words and the theme ───────────────────────────────────────────────
 

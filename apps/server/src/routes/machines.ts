@@ -341,6 +341,10 @@ export const Machine = z
         description:
           "The workspace's own computer: its agents use only this person's computer's internet (ADR 0237, \"Use only this computer's internet\"), and it is offline, paused or passing nothing on (`stalled`), so they have none now. Null: they have internet.",
       }),
+    egressOnlyEnded: z.object({ name: z.string(), at: z.string() }).nullable().optional().openapi({
+      description:
+        "A computer that borrows: the person's computer its agents used only the internet of was removed in the last 7 days, which ended that (ADR 0237). Null: nothing to say.",
+    }),
     moving: z.boolean().optional().openapi({
       description:
         "The workspace's own computer is away for what we do to it (`maintenance` says what; a move for apps from before it): it comes back by itself. A change comes as `machine.updated`.",

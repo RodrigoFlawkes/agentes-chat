@@ -75,11 +75,18 @@ export function upsertMessage(list: Message[] | undefined, message: Message): Me
   return [...rest, message].sort(byTime);
 }
 
+const savedCopies = new WeakSet<Message>();
+/** These come from this device's saved copy, not from the server (`withLocalCopies`). */
+export function markSaved(list: readonly Message[]) {
+  for (const m of list) savedCopies.add(m);
+}
+
 /**
  * A list read again from the server, keeping my messages of the list before that are still on their way or wait to
  * go out (`waits`, by `clientId`) while the server doesn't have them (no message of its with their `clientId`). One
  * the server refused goes with the read. `start` is the list when the read began: a message that came live while it
- * was on its way (in `before`, not in `start`) is kept too, since a read made before it was written lacks it.
+ * was on its way (in `before`, not in `start`) is kept too, since a read made before it was written lacks it. Not one
+ * of this device's saved copy, which can land in that same moment: the server may have deleted it since.
  */
 export function withLocalCopies(
   read: Message[],
@@ -93,7 +100,7 @@ export function withLocalCopies(
   const kept = (before ?? []).filter((m) =>
     m.local
       ? (m.local === "pending" || waits(m.clientId)) && !written.has(m.clientId)
-      : !had.has(m.id) && !readIds.has(m.id),
+      : !had.has(m.id) && !readIds.has(m.id) && !savedCopies.has(m),
   );
   return kept.length === 0 ? read : [...read, ...kept].sort(byTime);
 }

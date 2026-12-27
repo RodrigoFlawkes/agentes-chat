@@ -579,8 +579,8 @@ export async function haltRoutineRuns(
   deps: FiringDeps,
   orgId: string,
   routineId: string,
-  /** `except`: a routine run left alone (the one that ended its own routine). */
-  end: { code: string; byUserId?: string | null; except?: string },
+  /** `except`: a routine run left alone (the one that ended its own routine). `only`: just these. */
+  end: { code: string; byUserId?: string | null; except?: string; only?: string[] },
 ): Promise<number> {
   const open = await deps.db
     .select({ rr: routineRuns, ar: agentRuns })
@@ -593,6 +593,7 @@ export async function haltRoutineRuns(
         inArray(routineRuns.status, ["queued", "starting", "started", "reported"]),
         isNull(routineRuns.finishedAt),
         end.except ? ne(routineRuns.id, end.except) : undefined,
+        end.only ? inArray(routineRuns.id, end.only) : undefined,
       ),
     )
     // Not yet started first: a run gathered behind the one stopped never starts from its ending.

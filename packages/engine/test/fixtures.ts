@@ -209,6 +209,7 @@ export async function setup(
      * tool lists other tests pin stay as they are.
      */
     sayNow?: boolean;
+    openingLineMs?: number;
     /**
      * Add the built-in `send_gif` and `send_sticker` tools (ADR 0091), with `gifs` as the server's GIF search (also
      * `post_message`'s `gif`).
@@ -480,6 +481,7 @@ export async function setup(
     workAutoAfterMs: options.workAuto?.afterMs ?? 24 * 3600_000,
     workAutoAfterCalls: options.workAuto?.afterCalls ?? 100_000,
     workAutoMinMs: options.workAuto?.minMs,
+    openingLineMs: options.openingLineMs,
     workTickMs: options.workAuto?.tickMs ?? 60_000,
     ...(options.brains ? { brains: options.brains } : {}),
   };

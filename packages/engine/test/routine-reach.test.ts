@@ -399,6 +399,8 @@ test("only its creator sets what a routine does: anyone else takes it over first
   const refused = { code: "routine.act_take_over" };
   await expect(edit(f.owner.id, { prompt: "Cobre o @hr-bot e poste no #m-team." })).rejects.toMatchObject(refused);
   expect((await edit(bob.id, { prompt: "Cobre o PR #42." })).prompt).toBe("Cobre o PR #42.");
+  // Where it reports too: what its run reads with Bob's reach goes to whom Bob chose.
+  await expect(edit(f.owner.id, { target: { type: "artifact" } })).rejects.toMatchObject(refused);
   // The rest stays hers to change; an old client's "read" changes nothing: every routine acts.
   expect((await edit(f.owner.id, { name: "PR #42", prompt: "Cobre o PR #42." })).name).toBe("PR #42");
   expect((await edit(f.owner.id, { access: "read" })).access).toBe("act");

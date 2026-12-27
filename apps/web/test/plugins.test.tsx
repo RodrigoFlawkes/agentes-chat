@@ -287,6 +287,43 @@ const store = async (api: ApiClient, plugin: string) => {
 };
 
 describe("Settings › Connectors: the Plugins group (ADR 0280)", () => {
+  test("a colleague's sign-in under way is theirs to finish: its state and agent, no Continue", async () => {
+    const { api } = withPlugins([
+      installOf({
+        id: "pi-wa",
+        plugin: "whatsapp",
+        agentId: ADA_ID,
+        status: "waiting",
+        step: "scan",
+        installedByUserId: "u-lia",
+      }),
+    ]);
+    await settings(api);
+    expect(pluginLines()).toEqual([["WhatsApp", "Instalando", "Ada"]]);
+    // Remove stays: the way out when that person is away.
+    await click(pluginLine("WhatsApp").querySelector(".store-item__open") as HTMLElement);
+    expect(button(dialogNamed("WhatsApp na Ada"), "Remover")).toBeTruthy();
+  });
+
+  test("a colleague's whose code ran out is installed again from the start by who manages it", async () => {
+    const { api, fake } = withPlugins([
+      installOf({
+        id: "pi-wa",
+        plugin: "whatsapp",
+        agentId: ADA_ID,
+        status: "waiting",
+        step: "scan",
+        detail: { expired: true },
+        installedByUserId: "u-lia",
+      }),
+    ]);
+    await settings(api);
+    expect(pluginLines()).toEqual([["WhatsApp", "O login não terminou.", "Conectar de novo"]]);
+    await click(button(pluginLine("WhatsApp"), "Conectar de novo"));
+    await settle(4);
+    expect(installsCalled(fake)).toEqual([{ plugin: "whatsapp", agentId: ADA_ID }]);
+  });
+
   test("nothing installed: no Plugins group", async () => {
     const { api } = withPlugins();
     await settings(api);

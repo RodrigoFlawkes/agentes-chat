@@ -756,6 +756,9 @@ export function egressViaNow(via: { machineId: string; at: string } | null | und
   return via && now.getTime() - Date.parse(via.at) < EGRESS_VIA_SHOWN_MS ? via.machineId : null;
 }
 
+/** How long the computers that borrowed say that the removal of the one lent "only" ended it. */
+const ONLY_ENDED_SHOWN_MS = 7 * 24 * 60 * 60_000;
+
 let lendingOnThisServer = false;
 
 /**
@@ -986,6 +989,24 @@ async function machineViews(db: Database, actorId: string, orgId: string, only?:
   const onlyLender = onlyLenders.some(lends)
     ? undefined
     : (onlyLenders.filter((r) => machineOnline(r.machine, now)).at(-1) ?? onlyLenders.at(-1));
+  // The last one lent "only" was removed, which ended it: said a while, or nobody sees why their address changed.
+  const [ended] =
+    onlyLenders.length === 0 && rows.some((r) => borrowsInternet(r.machine))
+      ? await db
+          .select({ name: machines.name, at: machines.deletedAt })
+          .from(machines)
+          .where(
+            and(
+              eq(machines.orgId, orgId),
+              eq(machines.kind, "connected"),
+              eq(machines.egressShare, true),
+              eq(machines.egressOnly, true),
+              gte(machines.deletedAt, new Date(now.getTime() - ONLY_ENDED_SHOWN_MS)),
+            ),
+          )
+          .orderBy(desc(machines.deletedAt))
+          .limit(1)
+      : [];
   // Runs waiting on a computer's own internet (`agentsReach`): its page says so.
   const cutOff = await (await import("./agents-reach")).noInternetWaits(db, orgId);
   return rows.map(({ machine: m, pairedByName }) => {
@@ -1035,6 +1056,8 @@ async function machineViews(db: Database, actorId: string, orgId: string, only?:
               userId: onlyLender.machine.pairedByUserId,
             }
           : null,
+      /** The computer it used only the internet of was removed (within `ONLY_ENDED_SHOWN_MS`): it no longer does. */
+      egressOnlyEnded: ended?.at && borrowsInternet(m) ? { name: ended.name, at: ended.at.toISOString() } : null,
       /** Its agents wait for its own internet (`agentsReach` `own`, or `ours` on the workspace's computer). */
       noInternet: noInternetOf(cutOff.get(m.id)?.cause),
       lastSeenAt: details ? (m.lastSeenAt?.toISOString() ?? null) : null,

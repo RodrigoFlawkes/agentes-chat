@@ -29,7 +29,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { setIslandLive } from "@/lib/push";
+import { setIslandOrg } from "@/lib/push";
 import { useAppActive } from "@/lib/useAppActive";
 import { useOrg } from "@/providers/org";
 import { useRealtime } from "@/providers/realtime";
@@ -101,6 +101,7 @@ export function NoticeIsland() {
   const { width: windowWidth, height: screenHeight } = useWindowDimensions();
   const foldRoom = useFoldRoom();
   const { status } = useRealtime();
+  const orgId = useOrgId();
   const snap = useSyncExternalStore(island.subscribe, island.get, island.get);
   const [open, setOpen] = useState(false);
   const [openHeight, setOpenHeight] = useState(OPEN_GUESS);
@@ -112,9 +113,9 @@ export function NoticeIsland() {
 
   // Up with the socket live: the system's banner stays away (nothing shows twice).
   useEffect(() => {
-    setIslandLive(status === "open");
-    return () => setIslandLive(false);
-  }, [status]);
+    setIslandOrg(status === "open" ? orgId : null);
+    return () => setIslandOrg(null);
+  }, [status, orgId]);
 
   // Time runs out only for a notice still in its time (a shrunk one waits without it), and only with the app in front.
   const counting = snap.items.some((i) => !i.small);

@@ -3061,7 +3061,7 @@ describe("secrets for a connected machine (ADR 0027)", () => {
     });
     expect(n?.source).toMatchObject({ channelId: f.general.id, messageId: row.messageId, label: "general" });
     const pushes = await f.db.select().from(schema.outbox).where(eq(schema.outbox.kind, "push.send"));
-    expect(pushes.map((p) => p.payload)).toContainEqual({ notificationId: n?.id });
+    expect(pushes.map((p) => p.payload)).toContainEqual(expect.objectContaining({ notificationId: n?.id }));
     const latest = n?.latest as { text?: string } | undefined;
     expect(renderPush("en", { kind: "secret_request", waiting: true, actorName: "Dev", text: latest?.text })).toEqual({
       title: "Dev needs a secret from you",

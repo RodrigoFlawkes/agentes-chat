@@ -27,7 +27,7 @@ Phone push changes (sending straight to Firebase and Apple, a push relay for sel
 9. **While the app is open, notifications show in the island.** Push is for when the app is away; in front of it the web showed only a toast for the budget, and the phone the system's banner, with nothing to do in it. Now what reaches the person (a `notification.upserted` they keep on, `alert`, point 8) shows in one dark pill at the top of the screen: over the work area on the web and in the desktop app, growing out of the camera's island on iPhones that have one (dropping from the top elsewhere). It has the face of whoever called and the line; resting the pointer on it or a tap opens it with the whole text and the answer right there: reply (`useNotificationReply`), an agent's suggested answers, "Revisar" for an approval (its dialog on the web, its sheet on the phone, where approving keeps its hold), "Abrir". What isn't waiting on the person leaves after 6.5 seconds (time stops while it is looked at or an answer is typed); what is (an approval, a question, a browser) shrinks and stays until decided. Swiping it up, or Esc, puts it away. The rules live in one place, `@agenteschat/client/lib/island` (`raisesIsland`, `createIsland`); each app draws it its own way.
    - **Nothing for the conversation on screen**, whether a channel, a DM or one of its threads (the web's `holdOnScreen`, the phone's `holdOpenConversation`): its message already shows there. On the web only a tab in view shows it; a tab in the background has the browser's notification (points 4 and 5).
    - **Whatever leaves the island stays in the inbox**, unread unless it was answered or opened there. What is read, done or snoozed elsewhere leaves it.
-   - **On the phone it replaces the banner while the socket is live** (`setIslandLive`), so nothing shows twice; with the socket down the system's banner is still there.
+   - **On the phone it replaces the banner while the socket is live** (`setIslandOrg`, for the workspace on screen), so nothing shows twice; with the socket down the system's banner is still there.
 
 ## Consequences
 
@@ -231,3 +231,39 @@ rule 6; every case that needs the person must reach her in every run before thos
    Each request in it reads as on its card, in the person's language (`approvalTitleIn`).
 3. **Older phone apps** have no words for either, so `notification-prefs` lists them only for `all=1`. Without it,
    `mentions` turns the agents' with it: it is the only switch those apps have for both.
+
+## Amendment (2026-12-26): every workspace's notifications, whichever one is open
+
+A phone and a browser with no page in front heard every workspace of their person. An app that was open heard only the
+workspace on screen: the desktop app notified nothing of the others, a tab in front closed their pushes as "the app
+already shows this", and a phone app in front dropped their banner for the same reason, though nothing on screen told of
+them.
+
+1. **The push says it to the open apps too.** As `push.send` runs, someone in more than one workspace also gets
+   `notice.elsewhere` on their own topic (`personTopic`), which every socket of theirs already listens to: the push's
+   words in their language, the workspace's id and name, and the notification's id. So it obeys what the push obeys
+   there: the kinds turned off, muted threads, what was read, done or snoozed, a live call there, a group told once. It
+   goes at once, before the wait of §7, and never for a ring (`call.ring` says those). Someone with no device registered
+   gets the job as well. No socket is opened per workspace.
+2. **Checked as it is sent** (`workspaceOf`): someone no longer in the workspace, whose account is blocked or closed, or
+   whose workspace is suspended, gets neither the event nor a push.
+3. **Web and desktop** (`useNoticesElsewhere`). An app on another workspace shows it on the island and plays its sound.
+   The desktop app notifies the system too while the window doesn't have the focus, with the workspace at the end of the
+   title as a browser's push has it, and only of what it notifies of the open workspace (`NOTICE_KINDS` in
+   `apps/web/src/lib/desktop.ts`, what waits on the person, and a phone of theirs in use, with its Stop): a reaction or
+   a computer that connected is on the island alone, in either. The island's only opens it: replying and approving need
+   that workspace's people and conversations. It leaves when its time is up also when it waits on the person, since this
+   app isn't told when it is settled there. Its click opens that workspace's inbox at the notification, which goes on to
+   where it happened. The app on that same workspace ignores the event, and a job that ran twice is told once (the
+   notification's id and `at`, the row's time when the job was queued: a reply merged in between two tries changes the
+   row's own). Desktop apps already installed take it as they are, with their limits (ADR 0265, addendum of the same
+   day).
+4. **Phone.** With the app in front, the push of another workspace keeps its banner, with no sound. The app ignores the
+   event, so it shows once.
+5. **A call ringing in another workspace** also calls from the desktop app's icon and notification, as one of the open
+   workspace does. `call.ring` says whether the person takes such notifications there (`alert`): with "waiting on me"
+   turned off, the app itself rings and the system is told nothing, as in the open workspace.
+
+Not covered: another server, or another account on the same one, is still a count in the desktop app (ADR 0154). Someone
+with browser push on and the desktop app open on one computer hears another workspace from both at once, since §7's wait
+looks at the app open in the notification's own workspace. The number on the app's icon counts the open workspace.

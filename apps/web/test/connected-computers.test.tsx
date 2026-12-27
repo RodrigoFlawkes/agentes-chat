@@ -1359,8 +1359,11 @@ describe("realtime: machines and agent computers", () => {
     applyMachineEvent(qc, ORG_ID, { type: "machine.updated", machineId: "m1", name: "Sala 2" } as never);
     expect(qc.getQueryData<Machine[]>(keys.machines(ORG_ID))?.[0]?.name).toBe("Sala 2");
     expect(qc.getQueryData<AgentComputer>(keys.computer(ORG_ID, ADA_ID))?.target).toMatchObject({ name: "Sala 2" });
+    qc.setQueryData(keys.machines(ORG_ID), qc.getQueryData(keys.machines(ORG_ID)));
     applyMachineEvent(qc, ORG_ID, { type: "machine.deleted", machineId: "m1" } as never);
     expect(qc.getQueryData<Machine[]>(keys.machines(ORG_ID))).toEqual([]);
+    // The others are asked again: one's page may name the removed computer.
+    expect(qc.getQueryState(keys.machines(ORG_ID))?.isInvalidated).toBe(true);
     expect(applyMachineEvent(qc, ORG_ID, { type: "agent.typing" })).toBe(false);
   });
 

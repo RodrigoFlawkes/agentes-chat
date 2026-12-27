@@ -430,7 +430,7 @@ test("a call rings on the person's other workspace too, and what rings them is a
   expect(ring).toMatchObject({ callId: call.id, orgId, orgName: "Acme", channelId: dmId, kind: "dm" });
   expect(said("call.ringing")).toEqual([]);
   const ringId = ring?.ringId as string;
-  const { type: _, ...drawn } = ring as Record<string, unknown>;
+  const { type: _, alert: __, ...drawn } = ring as Record<string, unknown>;
   expect(await ringing(ringId)).toEqual({ rings: [drawn as never], over: null });
 
   await owner(`/api/app/organizations/${orgId}/calls/${call.id}/leave`, { json: {} });

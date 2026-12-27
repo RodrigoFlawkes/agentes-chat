@@ -481,8 +481,7 @@ const handlers: Record<string, Handler> = {
     const { methods: toMethods, groupBy: toGroupBy, trusted: toTrusted, ...toRow } = to;
     const now = routineSnapshot(row);
     if (Object.keys(fromRow).some((k) => !same(now[k], fromRow[k]))) throw changedSince();
-    const { event, target } = { ...row, ...toRow } as typeof row;
-    await requireHearingsOwner(deps.db, userId, row, { event, target });
+    requireHearingsOwner(userId, row, { ...row, ...toRow } as typeof row);
     if (Array.isArray(toMethods) || "groupBy" in to || "trusted" in to) {
       const hook = (await routineHookKeys(deps.db, [row.id])).get(row.id);
       if (Array.isArray(toMethods) && !same(hook?.methods, fromMethods)) throw changedSince();

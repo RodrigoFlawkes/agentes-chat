@@ -51,13 +51,17 @@ export const holdOpenConversation = (open: OpenConversation) => openConversation
 export const openConversationNow = () => openConversation.get();
 
 /**
- * The island draws what arrives while the app is open (ADR 0071 §9): set while it is up, with the socket live. The
- * system's banner then stays away, so nothing shows twice; with the socket down the banner is still there.
+ * The workspace whose news the island draws while the app is open (ADR 0071 §9): set while it is up, with the socket
+ * live. The system's banner then stays away, so nothing shows twice; with the socket down the banner is still there.
  */
-let islandLive = false;
-export const setIslandLive = (live: boolean) => {
-  islandLive = live;
+let islandOrg: string | null = null;
+export const setIslandOrg = (orgId: string | null) => {
+  islandOrg = orgId;
 };
+
+/** Whether the island tells of this push: another workspace's it doesn't, but a ring draws itself in any (`pushRings`). */
+const onIsland = (data: PushData) =>
+  islandOrg !== null && (!data.orgId || data.orgId === islandOrg || data.kind === "call_incoming");
 
 /** Whether a push is for the server and the account the app is on now (ADR 0154, ADR 0183). */
 const isHere = (data: PushData) =>
@@ -108,10 +112,10 @@ export async function clearPushesOf(place: string): Promise<void> {
 
 /**
  * Notifications shown while the app is open: the island's, or else a banner with no sound; nothing for the
- * conversation on screen. The island only draws the server open now: another server's push keeps its banner
- * (ADR 0154). A call that rings with nothing here drawing it (its server says it in its own workspace alone, or the
- * live connection is dead and not known to be yet) rings as it does with the app closed; during a call here, it shows
- * without a sound.
+ * conversation on screen. The island only draws the workspace open now: a push of another one, or of another server,
+ * keeps its banner (ADR 0154). A call that rings with nothing here drawing it (its server says it in its own workspace
+ * alone, or the live connection is dead and not known to be yet) rings as it does with the app closed; during a call
+ * here, it shows without a sound.
  */
 export function configureForegroundPush() {
   Notifications.setNotificationHandler({
@@ -120,7 +124,7 @@ export function configureForegroundPush() {
       const rings = pushRings(data);
       // Asked by the app itself, of a call whose page isn't in front.
       const asks = data.kind === STILL_HERE_KIND;
-      const quiet = !rings && isHere(data) && (islandLive || quietWhileOpen(data, openConversation.get()));
+      const quiet = !rings && isHere(data) && (onIsland(data) || quietWhileOpen(data, openConversation.get()));
       return {
         shouldShowBanner: asks || !quiet,
         shouldShowList: asks || !quiet,

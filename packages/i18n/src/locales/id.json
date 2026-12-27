@@ -18478,6 +18478,7 @@
       "viaHint": "Situs melihat lokasi komputer itu. Orang yang menghubungkannya bisa mematikannya di halamannya.",
       "offline": "Agen tidak punya internet: {{name}} sedang offline",
       "stalled": "Agen tidak punya internet: {{name}} sedang tidak membagikan internetnya",
+      "onlyEnded": "{{name}} sudah dihapus, jadi agen tidak lagi hanya memakai internetnya.",
       "lenderStalled": "Sedang tidak membagikan internetnya. Agen tidak punya internet.",
       "own": "Komputer ini tidak punya internet. Agen menunggu sampai kembali."
     },

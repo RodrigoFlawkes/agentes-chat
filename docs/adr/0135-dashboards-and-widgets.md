@@ -48,7 +48,8 @@ people than asked.
 4. **The routine that redoes it is a routine.** A widget that updates has its own row in `routines` (made the first
    time it needs one: a schedule, its first build, "Update now") with the target
    `{ type: "widget", widgetId, dashboardId }`: its name is the widget's title, its instructions what the person asked,
-   its creator whoever asked (accountable, never behind its run, ADR 0053 §1). Everything ADR 0053 built holds as is:
+   its creator its person (accountable, never behind its run, ADR 0053 §1; addendum of
+   2026-12-26). Everything ADR 0053 built holds as is:
    firing with `FOR UPDATE SKIP LOCKED`, one run at a time, a computer away, the ledger closed on every ending, the
    failure streak that pauses after five, the standing checks, the budget and plan pauses. Its background run works in
    the routine's own room; its `deliverTo` is its creator's DM with the agent, only for the rare card it may raise.
@@ -399,3 +400,44 @@ Someone without `post` isn't asked: their dashboard is private, as the server re
 
 A dashboard an agent makes still starts private and waits for the person's Publish (§10, §11), because it can carry
 what one person's own connections returned. Dashboards that exist keep their audience.
+
+## Addendum (2026-12-26): a widget runs as its person, and reads a person's own things only for their own words
+
+A routine reaches what its creator reaches, so in Routines only its creator changes its instructions or where it
+reports, and anyone else takes it over first (ADR 0053). A board's editors are several people, and a widget is changed
+in place, so there the change is the taking over: whoever writes its instructions, gives it to another agent or moves it
+to another board becomes the widget's person and its routine's creator, in the same transaction, and must be able to
+talk to its agent.
+
+**Who wrote it is kept** (`dashboard_widgets.prompt_by`, `alert_by`). Each firing compares them with who it runs as. When
+part of what it asks is someone else's (their instructions after a move or a new agent, their alert condition, a change
+asked on their instructions, a routine Resolve took over), the update works for nobody in particular, as a webhook's
+does (ADR 0144): no one's own connections, mailboxes, Vault items, devices or pages limited to people, only what the
+team shares with the agent. The agent is told, so a widget that needs one of those says who can make it theirs: whoever
+has that access edits it and writes its instructions, and its alert's condition when that is someone else's. An update
+keeps the words it fired with when someone else's come in meanwhile.
+
+An agent that rewrites the instructions for someone (a change request, `edit_widget`) folds what they asked into the
+words it read, so those keep their writers too, the alert's included. Words that aren't one known person's have no
+writer (`prompt_by` empty) and count as someone else's: a chart pinned from an answer to somebody else, or a widget an
+agent makes or edits in a run other people wrote into, that text from outside feeds, or that nobody asked for.
+
+- **An alert's condition** takes someone who may talk to the agent and leaves the widget with its person.
+- **A schedule** changes how often and not what, so it keeps the person too; setting one takes someone who may talk to
+  the agent, as pinning a chart with a schedule does (§3). Turning it off takes only the right to edit.
+- **"Update now"** changes nobody: the same words run again as the same person.
+- **"Ask for a change"** runs as who asked, and two people's asks waiting at once make two runs. The widget changes
+  hands when that run rewrites its instructions, which are then both people's words. An asker who can no longer talk to
+  the agent or see the board ends their ask alone; the routine goes on.
+- **Its name and its board's**, size, look and order stay any editor's and hand nothing over: the agent reads names as
+  data.
+- **An update of someone else's under way** when the instructions change stops and is made again, a change request with
+  its words and its asker; what still waits in line stays there.
+
+Widgets from before have their person and their routine's creator as the writers of their instructions, and whoever last
+set the alert as the writer of its condition.
+
+A task that starts when another is done ("Depois de") follows the same rule: it starts in the name of who set the order
+or last changed what it asks, the files added in its conversation included, or which agents have it. Changed by an agent
+with nobody behind it, it doesn't start by itself. Undo on a routine someone took over since brings back its earlier
+instructions only for its creator now.

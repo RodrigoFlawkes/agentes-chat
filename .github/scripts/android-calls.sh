@@ -315,12 +315,17 @@ row 'hung up on the locked phone: the server told' "$(lines leave | wc -l | tr -
 row 'hung up on the locked phone: no notification' "$(service)" -eq 0
 
 # Answered on the locked phone, and its page swiped away to unlock: the page goes first, and the app takes the call over
-# all the same. From Android 16: one before lets nothing open as the page goes.
-if [ "$(adb shell getprop ro.build.version.sdk)" -ge 36 ]; then
+# all the same. With `stopped`, Android is told of the way home first, as One UI's launcher tells it: it then refuses
+# whatever the page starts as it goes. The Home key right after a swipe that fell back does the same. With `dnd`, Do Not
+# Disturb keeps Android from opening the page, which then starts itself: Android 16 alone allows that each time here. With
+# `back` the page is left by Back's own swipe, which unlocks nothing and brings nothing back.
+occluded() { adb shell dumpsys window policy | grep -c 'occluded=true' || true; }
+sdk=$(adb shell getprop ro.build.version.sdk)
+if [ "$sdk" -ge 34 ]; then
   adb shell cmd overlay enable-exclusive --category "$gestures"
   sleep 5
   call="north_${launch}_ada_rings"
-  for after in 2 70; do
+  for after in 2 stopped $([ "$sdk" = 36 ] && echo dnd) back 70; do
     adb shell am force-stop "$pkg"
     log_anew
     answer_locked
@@ -333,25 +338,34 @@ if [ "$(adb shell getprop ro.build.version.sdk)" -ge 36 ]; then
       sleep 2
       row 'a swipe that fell back, and the screen off and on: its page still over the lock' "$(top | grep -c LockedCall)" -eq 1
     fi
-    adb shell input swipe 540 2395 540 1100 180
+    [ "$after" = dnd ] && adb shell cmd notification set_dnd priority
+    case "$after" in
+      stopped) adb shell 'input swipe 540 2395 540 2330 200; sleep 0.8; input keyevent 3' ;;
+      back) adb shell input swipe 2 1200 600 1200 180 ;;
+      *) adb shell input swipe 540 2395 540 1100 180 ;;
+    esac
     if [ "$after" = 70 ]; then
       sleep 10
       row 'swiped away and left locked, 60 s: beats' "$(beats_in 60)" -ge 5
       row 'with no frames for the app there' "$(unframed)" -ge 1
     else
-      sleep "$after"
+      sleep 2
     fi
     shot "swiped-away-$after"
+    row "swiped away ($after): nothing over the lock" "$(occluded)" -eq 0
     key 224
     adb shell wm dismiss-keyguard
     sleep 1
     adb shell input text 1234
     key 66
-    sleep 5
+    sleep 8
     shot "swiped-away-$after-unlocked"
-    row "unlocked $after s after the swipe: the app itself in front" "$(top | grep "$pkg/" | grep -vc LockedCall)" -eq $((after == 2))
+    adb shell cmd notification set_dnd off
+    case "$after" in back | 70) front=0 ;; *) front=1 ;; esac
+    row "unlocked after the swipe ($after): the app itself in front" "$(top | grep "$pkg/" | grep -vc LockedCall)" -eq "$front"
     row 'joined once' "$(lines open | wc -l | tr -d ' ')" -eq 1
   done
+  row 'swiped away: no sound and no vibration' "$(adb logcat -b events -d | grep 'notification_alert.*calls_back' | grep -vc ',0,0,0,' || true)" -eq 0
 fi
 
 # Answered on the locked phone and left before its call began: the seat it asked for is given back.
@@ -392,6 +406,7 @@ row 'joined once' "$(lines open | wc -l | tr -d ' ')" -eq 1
 row 'and never left' "$(lines leave | wc -l | tr -d ' ')" -eq 0
 key 3
 row 'then the home screen, 60 s: beats' "$(beats_in 60)" -ge 5
+row 'and never back in front by itself' "$(top | grep -c "$pkg/")" -eq 0
 
 # Answered there with the app closed on another workspace, and Home pressed: its notification starts the app, which goes
 # to the call's workspace. There is one page of it, gone as the call ends.
@@ -410,6 +425,7 @@ sleep 1
 adb shell input text 1234
 key 66
 sleep 3
+row 'the Home button on the locked phone, then unlocked: not in front' "$(top | grep -c "$pkg/")" -eq 0
 shade
 press body
 sleep 20

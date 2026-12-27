@@ -46560,6 +46560,9 @@
   "machines.egress.stalled": {
     "value": "Agents have no internet: {{name}} isn't sharing its internet right now"
   },
+  "machines.egress.onlyEnded": {
+    "value": "{{name}} was removed, so agents no longer use only its internet."
+  },
   "machines.egress.lenderStalled": {
     "value": "Not sharing its internet right now. Agents have no internet."
   },

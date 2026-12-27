@@ -574,6 +574,8 @@ export interface CallRing {
   reason?: string;
   /** When it stops by itself (ISO). */
   endsAt: string;
+  /** Said with the event alone. False: I turned such notifications off there, so only the app itself rings. */
+  alert?: boolean;
 }
 
 /** `removed`: someone took me out of the call. `ended`: the caller hung up first. */

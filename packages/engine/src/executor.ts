@@ -81,8 +81,8 @@ import { oncePerContent, readersSee, withFileFacts } from "./artifacts";
 import { judgeAskKind, recordAskKind } from "./asks";
 import {
   accountablePerson,
+  actsForNobody,
   fedByRoutine,
-  fedByWebhook,
   fromApp,
   mailFed,
   noteRunTrigger,
@@ -758,6 +758,7 @@ export interface EngineDeps {
   /** Active time before the call count may move it: a quick run of many fast calls stays in the conversation. */
   workAutoMinMs?: number;
   workTickMs?: number;
+  openingLineMs?: number;
   /**
    * A run started on a person's message holds its first model call while they are typing here, at most
    * `BURST_MAX_WINDOWS` of this (`waitWhileTyping`, `ROUTER_QUIET_MS` on a server); absent: never held.
@@ -3246,6 +3247,9 @@ async function executeRunInner(
   }
   // What it is about to do, on the bar a second or two in, while its first turn still thinks (ADR 0207 addendum).
   const intents = deps.context?.intents;
+  let openingLine: string | undefined;
+  const directOpening =
+    fresh && needsContext && run.trigger === "dm" && tools.some((t) => t.name === SAY_NOW_TOOL && !t.connectionId);
   if (
     intents &&
     fresh &&
@@ -3260,6 +3264,13 @@ async function executeRunInner(
       agent: { name: agent.name, role: agent.role },
       message: triggerMessage,
       threadId: replyThreadId,
+      ...(directOpening
+        ? {
+            onAcknowledgement: (text: string) => {
+              openingLine = text;
+            },
+          }
+        : {}),
     }).catch(() => {});
   }
   // The routine that called it (`viaRoutine`) and whether the router brought it in after another agent
@@ -3851,12 +3862,12 @@ async function executeRunInner(
       }),
       contextDeps && !appRun
         ? // A person's own message already names who is behind the run: no read for it. A routine's brief names its
-          // creator, whose preferences a webhook's calls never get (`fedByWebhook`).
+          // creator, whose preferences a run that acts for nobody never gets (`actsForNobody`).
           (trigger?.authorUserId && !run.background
             ? Promise.resolve({ personId: trigger.authorUserId, heardApart: false })
             : authority()
                 .then((a) => ({
-                  personId: fedByWebhook(a) ? null : (trigger?.authorUserId ?? a.personId),
+                  personId: actsForNobody(a) ? null : (trigger?.authorUserId ?? a.personId),
                   heardApart: a.kind === "person" && a.apart === true,
                 }))
                 // Nobody can be told: nothing of the conversation's either.
@@ -5248,6 +5259,8 @@ async function executeRunInner(
       t.executedCalls = (t.executedCalls ?? 0) + bridged.calls;
     }
     const posted = await db.transaction(async (tx) => {
+      // Held before the insert: the opening line, which takes the row whole, then sees this answer or goes before it.
+      await tx.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.id, run.id)).for("key share");
       const m = await post(tx, replyThreadId, said, withFallback(t, takeMemoryUpdates(t)));
       await addRunStep(tx, run, "message", { messageId: m.id });
       return m;
@@ -7504,6 +7517,7 @@ async function executeRunInner(
         delete transcript.usagePause?.cardId;
         await usageCardResumed({ db, pubsub: deps.pubsub }, run.orgId, card).catch(() => {});
       }
+      const openingTurn = firstTurn && directOpening && intents;
       const turnTools = firstTurn ? tools : await listRunTools(deps, ctx);
       firstTurn = false;
       const toolScope: RunToolScope | null = deps.tools
@@ -7833,6 +7847,38 @@ async function executeRunInner(
         // A plan brain's turn costs nothing through the gateway: its person's limit is checked here.
         if (personId && turnPlan.kind !== "model") await assertPersonUnderLimit(db, run.orgId, personId);
         trace = turnRecorder(brain.kind, prof.startedAt);
+        // The first turn can take minutes before its first tool call. Give it a head start, then
+        // let the existing intent call speak once through say_now, with its normal lock and checks.
+        let posting: Promise<void> | undefined;
+        const openingTimer = openingTurn
+          ? setTimeout(() => {
+              if (
+                !openingLine ||
+                !deps.tools ||
+                signal.aborted ||
+                run.workId ||
+                transcript.postedCount ||
+                transcript.saidNow?.length
+              )
+                return;
+              posting = deps.tools
+                .invoke(
+                  { ...ctx, openingLine: true },
+                  {
+                    toolUseId: `opening_${run.id}`,
+                    name: SAY_NOW_TOOL,
+                    input: { text: openingLine },
+                  },
+                )
+                .then((outcome) => {
+                  if (outcome.type === "result" && outcome.output.data?.saidNow) {
+                    absorbToolData(transcript, outcome.output.data);
+                    heardSaidNow(transcript, 0);
+                  }
+                })
+                .catch(() => {});
+            }, deps.openingLineMs ?? 6_000)
+          : null;
         result = await thinkOnce(
           brain,
           // Memory and wiki once per run: its first turn, or a session started afresh.
@@ -8018,9 +8064,11 @@ async function executeRunInner(
           },
           // Before anything reads the inbox again (the next step, a failure's redispatch): what the turn
           // was handed and never confirmed reading goes back there.
-        ).finally(() => {
+        ).finally(async () => {
+          if (openingTimer) clearTimeout(openingTimer);
           live.endTurn();
           flushBackground();
+          if (posting) await posting;
         });
         traceEnd = "done";
         const ownExecuted = turnPlan.kind === "model" ? result.executedCount : ownExecutedNow();

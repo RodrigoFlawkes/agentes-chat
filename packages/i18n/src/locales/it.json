@@ -19762,6 +19762,7 @@
       "viaHint": "I siti vedono la posizione di quel computer. Chi l’ha collegato può disattivarlo nella sua pagina.",
       "offline": "Gli agenti non hanno internet: {{name}} è offline",
       "stalled": "Gli agenti non hanno internet: {{name}} ora non sta condividendo la connessione",
+      "onlyEnded": "{{name}} è stato rimosso, quindi gli agenti non usano più solo la sua connessione internet.",
       "lenderStalled": "Ora non sta condividendo la connessione. Gli agenti non hanno internet.",
       "own": "Nessuna connessione su questo computer. Gli agenti aspettano che torni."
     },

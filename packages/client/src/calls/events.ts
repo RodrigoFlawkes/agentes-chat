@@ -164,6 +164,7 @@ export function callRingOf(event: { type: string }): CallRing | null {
     },
     ...(typeof e.reason === "string" ? { reason: e.reason } : {}),
     endsAt: e.endsAt,
+    ...(typeof e.alert === "boolean" ? { alert: e.alert } : {}),
   };
 }
 

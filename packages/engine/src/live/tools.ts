@@ -3638,7 +3638,7 @@ export function createLiveFileToolSource(deps: LiveFileToolDeps): ToolSource {
       "- `start_image`: a picture file's id (one posted here, or one you made with generate_image) as the clip's first frame; `end_image` its last, and the clip moves from one to the other. They keep a character, a product or a place the same from clip to clip.",
       "- `caption`: what your message with the clip says, in the people's language (short; the clip speaks for itself).",
       "- `follow_up`: what you will do once it is made (join the clips, send it on); you are woken with it. Leave it out when the clip is the answer.",
-      `Models here: ${models.map(videoModelLine).join("; ")}. The first is the default; name one only when a person asks for it, or for what only it does.`,
+      `Models here: ${models.map(videoModelLine).join("; ")}. The first is the default. Set model for a requested provider or model. If it is missing here, check your own tools and never silently substitute another provider. With no model specified, a rejected Gemini key can route the same model through connected OpenRouter.`,
     ].join("\n"),
     scope: "drive:write",
     inputSchema: {

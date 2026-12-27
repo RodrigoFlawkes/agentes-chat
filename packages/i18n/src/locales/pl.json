@@ -20405,6 +20405,7 @@
       "viaHint": "Strony widzą lokalizację tego komputera. Osoba, która go podłączyła, może to wyłączyć na jego stronie.",
       "offline": "Agenci nie mają internetu: {{name}} jest offline",
       "stalled": "Agenci nie mają internetu: {{name}} teraz nie udostępnia internetu",
+      "onlyEnded": "Komputer {{name}} został usunięty, więc agenci nie korzystają już tylko z jego internetu.",
       "lenderStalled": "Teraz nie udostępnia internetu. Agenci nie mają internetu.",
       "own": "Ten komputer nie ma internetu. Agenci czekają, aż wróci."
     },

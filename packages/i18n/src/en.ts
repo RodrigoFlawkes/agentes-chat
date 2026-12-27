@@ -20629,6 +20629,8 @@ export const en = {
       offline: "Agents have no internet: {{name}} is offline",
       /** The same, while that computer is online but its lent connections fail (it passes nothing on). */
       stalled: "Agents have no internet: {{name}} isn't sharing its internet right now",
+      /** The computer they used only the internet of was removed, which ended it. */
+      onlyEnded: "{{name}} was removed, so agents no longer use only its internet.",
       /** On the lending computer's own page, beside "use only", while it carries nothing. */
       lenderStalled: "Not sharing its internet right now. Agents have no internet.",
       /** A person's computer or a server whose own connection is down (`agentsReach` `own`). */

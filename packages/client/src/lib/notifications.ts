@@ -699,7 +699,9 @@ export function openTarget(n: AppNotification): OpenTarget | null {
   // thread there opens the thread, the only place its message is.
   if (s.dmId && n.actors[0]?.type === "agent" && !s.threadId)
     return { to: "/org/$orgId/c/$channelId", params: { channelId: s.dmId }, ...at };
-  if (n.kind === "dm" && !s.threadId && n.actors[0])
+  // Its call too: one may be the first thing there, and an empty conversation is on nobody's list for its page to find.
+  const dmCall = !!s.dmId && (n.kind === "call_missed" || n.kind === "call_incoming");
+  if ((n.kind === "dm" || dmCall) && !s.threadId && n.actors[0])
     return { to: "/org/$orgId/dm/person/$userId", params: { userId: n.actors[0].id }, ...at };
   if (s.threadId) return { to: "/org/$orgId/threads/$threadId", params: { threadId: s.threadId }, ...at };
   const channelId = channelOf(n);

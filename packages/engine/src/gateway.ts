@@ -1078,11 +1078,16 @@ export function createModelGateway(deps: ModelGatewayDeps) {
     return resolveKey(orgId, provider, own?.provider === provider ? agent?.credentialId : null);
   }
 
+  /** Whether the workspace connected a key of its own for `provider`, none decrypted. The server's key isn't one. */
+  async function hasOwnKey(orgId: string, provider: string): Promise<boolean> {
+    const defaultId = await orgDefaultCredentialId(orgId, provider);
+    return defaultId !== null && (await usableCredentialRow(db, orgId, defaultId))?.provider === provider;
+  }
+
   /** Whether a call to `provider` would find a key (the workspace's default, else the platform's), none decrypted. */
   async function providerHasKey(orgId: string, provider: string): Promise<boolean> {
     try {
-      const defaultId = await orgDefaultCredentialId(orgId, provider);
-      if (defaultId && (await usableCredentialRow(db, orgId, defaultId))?.provider === provider) return true;
+      if (await hasOwnKey(orgId, provider)) return true;
       const platform = deps.platformCredentials;
       return platform.available
         ? await platform.available(orgId, provider)
@@ -1618,6 +1623,8 @@ export function createModelGateway(deps: ModelGatewayDeps) {
         );
       return { usageRecordId: record.id, costNanoUsd: record.cost };
     },
+
+    hasOwnKey,
 
     /**
      * The video models a workspace can use now (ADR 0293), in the catalog's order (its default first): those whose

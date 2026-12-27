@@ -690,6 +690,17 @@ export const fedByWebhook = (authority: RunAuthority | null): boolean =>
   !!authority && authority.kind !== "person" && fedByRoutine(authority) && authority.brief?.webhook === true;
 
 /**
+ * Whether a widget's update carries words of someone it doesn't run as (`RoutineBrief.widget.mixed`): nobody's own
+ * things serve what another person wrote, so it reads only what its agent reads for nobody in particular.
+ */
+export const mixedWidget = (authority: RunAuthority | null): boolean =>
+  !!authority && authority.kind !== "person" && fedByRoutine(authority) && authority.brief?.widget?.mixed === true;
+
+/** Whether a routine's run acts for nobody, not even its creator (`fedByWebhook`, `mixedWidget`). */
+export const actsForNobody = (authority: RunAuthority | null): boolean =>
+  fedByWebhook(authority) || mixedWidget(authority);
+
+/**
  * Whether text from outside the team that isn't a plain webhook's feeds this run (`RoutineBrief.inbound`): an email its
  * routine's mailbox received, or a connector's event; the routine's own run, or one its report or work woke. Its reads
  * of other people's records ask (`outsideText`), and a person writing into it never puts them behind it.

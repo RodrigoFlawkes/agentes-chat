@@ -6660,6 +6660,11 @@ export interface Machine {
     userId?: string | null;
   } | null;
   /**
+   * A computer that borrows: the person's computer its agents used only the internet of was removed lately, which ended
+   * that. Null, or absent from an older server: nothing to say.
+   */
+  egressOnlyEnded?: { name: string; at: string } | null;
+  /**
    * Its agents wait for its internet now (`agentsReach`): `own` its own connection is down (a person's computer or a
    * server), `ours` our side reconnects the workspace's computer. Null or absent: nothing waits on it.
    */

@@ -300,3 +300,18 @@ the app hears that it was sent.
   reason changes, with the permission as it reads: "not allowed" beside `Granted` is macOS refusing the app itself,
   beside `Denied` the person's own no.
 - A development build outside a bundle has no `UNUserNotificationCenter`: there the plugin sends, in the terminal's name.
+
+## Addendum 2026-12-26: notifications of every workspace
+
+The window shows one workspace and notified only of it. It now notifies of every workspace of the person on that server,
+named after its workspace, and a click opens it there: ADR 0071, amendment of the same day. The page asks for them with
+the `notify` it already had, so the app needs no update. Other servers and accounts stay a count.
+
+The app shows no notification within 3 seconds of the one before it, a call's aside, nor more than 60 an hour
+(`notice_fits`). With every workspace sharing that, one's would silence another's, so the page sends them in turns a
+little over 3 seconds apart (`notifyInTurn`): the open workspace's and what waits on the person first, another
+workspace's news after them, a call's at once. At most 10 wait; a longer burst loses its last ones. Once the window has
+the focus, where the app shows none, what still waited is dropped. The 60 an hour stay, for all
+workspaces together, so another workspace's news stops once 30 were shown in the last hour (`NEWS_AN_HOUR`): the other
+half is kept for what waits on the person, their direct messages, mentions and missed calls anywhere, and the workspace
+on screen. Past the 60 the app shows nothing until the hour frees one.

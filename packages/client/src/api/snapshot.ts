@@ -1,6 +1,7 @@
 import { type DehydratedState, dehydrate, hashKey, hydrate, type Query, type QueryClient } from "@tanstack/react-query";
 import type { DashboardList } from "../dashboards/types";
 import { artifactRefs, isCardKind } from "../lib/artifacts";
+import { markSaved } from "../lib/timeline";
 import { keys, ME_HASH } from "./keys";
 import { MISSIONS_WAITING_COUNT } from "./missions";
 import type { Artifact, Me, Message } from "./types";
@@ -513,6 +514,8 @@ export function createSnapshot(qc: QueryClient, storage: SnapshotStorage, option
 
   /** Hydrates a state slice into `qc` with the configured revalidation semantics. */
   const hydrateState = (state: DehydratedState, invalidateImmediately: boolean) => {
+    for (const q of state.queries)
+      if (chatPart(q.queryKey)?.part === "messages" && Array.isArray(q.state.data)) markSaved(q.state.data);
     if (!invalidateImmediately) {
       // Each query keeps when it was fetched: its `staleTime` decides as it mounts, and `revalidateRestored` reads the
       // rest once the app is in view.
